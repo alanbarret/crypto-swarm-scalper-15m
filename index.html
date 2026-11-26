@@ -1,0 +1,609 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#090C10" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>SWARM//SCALP 15M — Autonomous Multi-Agent Crypto Scalping Terminal</title>
+  <meta name="description" content="Institutional 15-minute timeframe multi-agent crypto scalping terminal with dynamic ATR TP/SL execution, live market feeds, and hybrid quant/LLM consensus." />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="./css/styles.css?v=4" />
+</head>
+<body>
+  <div id="app" class="terminal-app">
+    <!-- ====================================================================
+         1. TOP COMMAND BAR (54px)
+         ==================================================================== -->
+    <header class="top-command-bar" role="banner">
+      <div class="topbar-left">
+        <div class="brand-identity">
+          <div class="brand-mark" aria-hidden="true">S//S</div>
+          <div>
+            <h1 class="brand-title">SWARM<span>//</span>SCALP <span class="timeframe-badge">15M</span></h1>
+            <span class="brand-subtitle">5-Agent Quant &amp; Hybrid LLM Terminal</span>
+          </div>
+        </div>
+
+        <button id="btn-feed-mode" class="feed-status-badge live" title="Click to toggle between Live Binance 15m Feed and High-Speed GBM Simulator">
+          <span class="status-dot pulse"></span>
+          <span id="feed-mode-text">PROBING 15M FEED...</span>
+        </button>
+      </div>
+
+      <!-- Center Portfolio & Editable Capital Pool (Default 100.00 USDT) -->
+      <div class="topbar-center portfolio-pills">
+        <div class="capital-pool-pill" title="Editable Trading Capital Pool (Default 100.00 USDT)">
+          <span class="metric-pill-label">Capital Pool</span>
+          <div id="capital-display-group" class="inline-capital-editor">
+            <span id="top-wallet-balance" class="metric-pill-value text-cyan">$100.00</span>
+            <button id="btn-edit-capital" class="capital-edit-btn" title="Edit Capital Pool (USDT)">✎</button>
+          </div>
+          <div id="capital-input-group" class="inline-capital-editor hidden">
+            <input id="input-top-capital" type="number" class="inline-capital-input" min="10" max="1000000" step="10" value="100" aria-label="Edit Capital Pool in USDT" />
+            <button id="btn-apply-capital" class="capital-apply-btn">SET</button>
+            <button id="btn-reset-capital" class="icon-btn" title="Reset Account to Entered Capital">↺</button>
+          </div>
+        </div>
+
+        <div class="metric-pill" title="Live Account Equity (Wallet + Unrealized PnL)">
+          <span class="metric-pill-label">Total Equity</span>
+          <span id="top-total-equity" class="metric-pill-value">$100.00</span>
+        </div>
+
+        <div class="metric-pill" title="Free Margin Available for 15m Scalps">
+          <span class="metric-pill-label">Free Margin</span>
+          <span id="top-free-margin" class="metric-pill-value">$100.00</span>
+        </div>
+
+        <div class="metric-pill" title="Open Positions Unrealized PnL">
+          <span class="metric-pill-label">Unrealized PnL</span>
+          <span id="top-unrealized-pnl" class="metric-pill-value">$0.00</span>
+        </div>
+
+        <div class="metric-pill" title="Realized Net Profit / Loss &amp; Win Rate">
+          <span class="metric-pill-label">Net PnL / Win%</span>
+          <span id="top-realized-stats" class="metric-pill-value">$0.00 (0%)</span>
+        </div>
+      </div>
+
+      <!-- Right Execution Controls -->
+      <div class="topbar-right">
+        <label id="auto-scalp-pill" class="swarm-toggle-pill" title="When enabled, EXEC-05 automatically opens LONG/SHORT 15m scalps when Swarm Consensus >= threshold and auto-manages TP/SL exits">
+          <span class="toggle-label">Auto-Scalp Swarm</span>
+          <span class="switch" id="auto-scalp-switch">
+            <input id="chk-auto-scalp" type="checkbox" />
+            <span class="switch-slider"></span>
+          </span>
+        </label>
+
+        <button id="btn-step-candle" class="cmd-btn step-btn hidden" title="Fast-forward +15m candle close (Simulator Mode Only)">
+          <span>⏭ +15m Bar</span>
+        </button>
+
+        <button id="btn-run-swarm" class="cmd-btn primary" title="Force full 5-agent swarm scan and optional LLM reasoning synthesis">
+          <span>⚡ Scan Swarm</span>
+        </button>
+
+        <button id="btn-llm-config" class="cmd-btn llm-btn" title="Configure Hybrid LLM API Reasoning (Gemini / OpenAI / Anthropic) or Pure Quant Mode">
+          <span id="llm-status-label">🧠 Quant Mode</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- ====================================================================
+         2. MAIN 3-COLUMN TERMINAL WORKSPACE
+         ==================================================================== -->
+    <main class="workspace-grid">
+      <!-- ==================================================================
+           LEFT COLUMN (280px): 15m Scanner Watchlist & 5-Agent Swarm Pipeline
+           ================================================================== -->
+      <aside class="left-column" aria-label="15m Market Scanner and Swarm Pipeline">
+        <!-- Upper: 15m Scanner Watchlist (8 Liquid Pairs) -->
+        <section class="watchlist-section">
+          <div class="panel-header">
+            <span class="panel-title">
+              <span>15m Scalp Scanner</span>
+              <span class="panel-badge" id="scanner-top-pick">TOP: BTC</span>
+            </span>
+            <span class="panel-badge" title="Ranked by SCANNER-01 Opportunity Score">8 PAIRS</span>
+          </div>
+          <div class="watchlist-table-header">
+            <span>Pair / RVOL</span>
+            <span>Last Price</span>
+            <span>24h / RSI</span>
+            <span>Swarm</span>
+          </div>
+          <div id="watchlist-container" class="watchlist-list" role="listbox" aria-label="Crypto Pairs Watchlist">
+            <!-- Populated dynamically by app.js -->
+          </div>
+        </section>
+
+        <!-- Lower: 5-Agent Autonomous Swarm Pipeline -->
+        <section class="agent-pipeline-section">
+          <div class="panel-header">
+            <span class="panel-title">
+              <span>Swarm Agent Pipeline</span>
+            </span>
+            <span id="pipeline-pair-badge" class="panel-badge">BTCUSDT • 15M</span>
+          </div>
+          <div id="agent-pipeline-container" class="agent-pipeline-list">
+            <!-- Populated dynamically with SCANNER-01, TECH-02, FLOW-03, RISK-04, EXEC-05 -->
+          </div>
+        </section>
+      </aside>
+
+      <!-- ==================================================================
+           CENTER COLUMN (1fr): 15m Interactive Candlestick Chart + Blotter
+           ================================================================== -->
+      <section class="center-column" aria-label="15m Chart and Trade Blotter">
+        <!-- Upper (~62%): Active Pair Ticker Bar + 15m Canvas Chart -->
+        <div class="chart-workspace-upper">
+          <!-- Mobile Quick Pair Switcher Strip (Visible on Mobile/Tablet) -->
+          <div id="mobile-pair-strip" class="mobile-pair-strip" aria-label="Quick Crypto Pair Selector">
+            <!-- Populated dynamically by app.js -->
+          </div>
+          <div class="chart-toolbar">
+            <div class="pair-ticker-group">
+              <div class="active-pair-title">
+                <span id="chart-pair-symbol" class="active-pair-symbol">BTCUSDT</span>
+                <span class="timeframe-badge">15M PERP</span>
+              </div>
+              <span id="chart-pair-price" class="active-pair-price text-long">$94,500.00</span>
+
+              <div class="pair-stat-items">
+                <div class="pair-stat">
+                  <span class="pair-stat-label">24h Chg</span>
+                  <span id="chart-stat-chg" class="pair-stat-val text-long">+1.24%</span>
+                </div>
+                <div class="pair-stat">
+                  <span class="pair-stat-label">15m ATR(14)</span>
+                  <span id="chart-stat-atr" class="pair-stat-val">$420.50 (0.45%)</span>
+                </div>
+                <div class="pair-stat">
+                  <span class="pair-stat-label">15m RSI(14)</span>
+                  <span id="chart-stat-rsi" class="pair-stat-val">54.2</span>
+                </div>
+                <div class="pair-stat">
+                  <span class="pair-stat-label">RVOL / Flow</span>
+                  <span id="chart-stat-rvol" class="pair-stat-val">1.32x</span>
+                </div>
+                <div class="pair-stat">
+                  <span class="pair-stat-label">VWAP (15m)</span>
+                  <span id="chart-stat-vwap" class="pair-stat-val">$94,390.00</span>
+                </div>
+              </div>
+            </div>
+
+            <!-- Indicator Toggles & 15m Candle Countdown + Sim Impulse Tools -->
+            <div class="chart-controls-group">
+              <button class="ind-btn active" data-overlay="ema9" title="Toggle EMA 9">
+                <span class="ind-dot ema9"></span>EMA 9
+              </button>
+              <button class="ind-btn active" data-overlay="ema21" title="Toggle EMA 21">
+                <span class="ind-dot ema21"></span>EMA 21
+              </button>
+              <button class="ind-btn active" data-overlay="ema50" title="Toggle EMA 50">
+                <span class="ind-dot ema50"></span>EMA 50
+              </button>
+              <button class="ind-btn active" data-overlay="vwap" title="Toggle Intraday VWAP">
+                <span class="ind-dot vwap"></span>VWAP
+              </button>
+              <button class="ind-btn active" data-overlay="bb" title="Toggle Bollinger Bands (20, 2)">
+                <span class="ind-dot bb"></span>BB
+              </button>
+              <button id="btn-shock-pump" class="ind-btn text-long hidden" title="Simulate 15m Bullish Breakout Impulse (Simulator Mode Only)">
+                ▲ +Impulse
+              </button>
+              <button id="btn-shock-dump" class="ind-btn text-short hidden" title="Simulate 15m Bearish Flush Impulse (Simulator Mode Only)">
+                ▼ -Flush
+              </button>
+              <button id="btn-reset-zoom" class="ind-btn" title="Reset Chart Zoom &amp; Pan">
+                ⌖ Reset
+              </button>
+              <div class="candle-countdown-pill" title="Time remaining until current 15-minute candle closes">
+                <span>15m Close:</span>
+                <strong id="candle-countdown" class="countdown-timer">14:32</strong>
+              </div>
+            </div>
+          </div>
+
+          <!-- High-DPI HTML5 Canvas Container -->
+          <div class="chart-canvas-container">
+            <canvas id="candlestick-canvas" aria-label="15-Minute Crypto Candlestick Chart with Interactive TP and SL Overlays"></canvas>
+            <div class="chart-drag-hint">
+              ⇅ Drag <strong>TP</strong> or <strong>SL</strong> lines directly on chart to adjust exit targets • Scroll to zoom
+            </div>
+          </div>
+        </div>
+
+        <!-- Lower (~38%): Positions, Trade History & Live Swarm Reasoning Feed -->
+        <div class="center-lower-panel">
+          <div class="blotter-tabs-bar">
+            <div class="blotter-tabs" role="tablist">
+              <button class="blotter-tab active" data-tab="positions" role="tab" aria-selected="true">
+                <span>Active Positions</span>
+                <span id="badge-open-count" class="tab-count">0</span>
+              </button>
+              <button class="blotter-tab" data-tab="history" role="tab" aria-selected="false">
+                <span>Closed Scalp History</span>
+                <span id="badge-history-count" class="tab-count">0</span>
+              </button>
+              <button class="blotter-tab" data-tab="logs" role="tab" aria-selected="false">
+                <span>Live Swarm Reasoning Feed</span>
+                <span id="badge-logs-count" class="tab-count">0</span>
+              </button>
+            </div>
+
+            <div class="command-group">
+              <label class="pair-submetrics" style="cursor:pointer;" title="Auto-lock Stop Loss in profit once price reaches 62% of Take-Profit distance">
+                <input id="chk-trailing-sl" type="checkbox" checked style="accent-color: var(--accent-cyan);" />
+                <span>Auto-Trail SL (62% TP)</span>
+              </label>
+              <label class="pair-submetrics" style="cursor:pointer; margin-left:8px;" title="Auto-close position if Swarm Consensus flips strongly to opposite direction (>=76% conf)">
+                <input id="chk-reversal-exit" type="checkbox" checked style="accent-color: var(--accent-cyan);" />
+                <span>Swarm Reversal Exit</span>
+              </label>
+              <button id="btn-close-all" class="pos-btn close-btn hidden" title="Market Close All Active Positions">
+                Close All
+              </button>
+            </div>
+          </div>
+
+          <div class="blotter-content-area">
+            <!-- Tab 1: Active Open Positions Table -->
+            <div id="tab-pane-positions" class="blotter-pane active" role="tabpanel">
+              <table class="terminal-table positions-table">
+                <thead>
+                  <tr>
+                    <th>Pair / Side</th>
+                    <th>Size / Margin</th>
+                    <th>Entry / Mark</th>
+                    <th>Unrealized PnL (ROE%)</th>
+                    <th>Take-Profit (Editable)</th>
+                    <th>Stop-Loss (Editable)</th>
+                    <th>SL ↔ TP Progress</th>
+                    <th>Actions</th>
+                  </tr>
+                </thead>
+                <tbody id="positions-tbody">
+                  <!-- Populated dynamically -->
+                </tbody>
+              </table>
+              <div id="positions-empty" class="empty-blotter-state">
+                <span>No active 15m scalp positions open.</span>
+                <span class="text-secondary">Execute a Swarm Recommended Long/Short on the right console or enable Auto-Scalp Swarm.</span>
+              </div>
+            </div>
+
+            <!-- Tab 2: Closed Scalp History Table -->
+            <div id="tab-pane-history" class="blotter-pane" role="tabpanel">
+              <table class="terminal-table history-table">
+                <thead>
+                  <tr>
+                    <th>Entry → Exit Time (Hold)</th>
+                    <th>Pair / Side</th>
+                    <th>Source</th>
+                    <th>Margin × Lev</th>
+                    <th>Entry → Exit Price</th>
+                    <th>Exit Trigger</th>
+                    <th>Realized PnL (ROE%)</th>
+                    <th>Balance After</th>
+                  </tr>
+                </thead>
+                <tbody id="history-tbody">
+                  <!-- Populated dynamically -->
+                </tbody>
+              </table>
+              <div id="history-empty" class="empty-blotter-state">
+                <span>No closed 15m scalps recorded yet.</span>
+              </div>
+            </div>
+
+            <!-- Tab 3: Live Swarm Reasoning & Execution Log Feed -->
+            <div id="tab-pane-logs" class="blotter-pane" role="tabpanel">
+              <div id="swarm-logs-container" class="swarm-reasoning-feed">
+                <!-- Populated dynamically -->
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================================================================
+           RIGHT COLUMN (320px): 15m Order & TP/SL Execution Console
+           ================================================================== -->
+      <aside class="right-column" aria-label="15m Order and TP/SL Execution Console">
+        <div class="panel-header">
+          <span class="panel-title">15m Execution &amp; TP/SL Architect</span>
+          <span id="exec-pair-tag" class="panel-badge">BTCUSDT</span>
+        </div>
+
+        <div class="exec-console-body">
+          <!-- 1. Swarm Consensus Gauge (-100 Short to +100 Long) -->
+          <div class="consensus-gauge-card">
+            <div class="consensus-score-header">
+              <div>
+                <span class="metric-pill-label">Swarm Consensus</span>
+                <div id="exec-signal-title" class="consensus-score-value text-long">SCALP LONG</div>
+              </div>
+              <div style="text-align:right;">
+                <span class="metric-pill-label">Score / Conf</span>
+                <div id="exec-score-readout" class="metric-pill-value">+64 • 78%</div>
+              </div>
+            </div>
+
+            <div class="consensus-meter-track" aria-label="Swarm Consensus Meter">
+              <div class="consensus-center-tick"></div>
+              <div id="consensus-needle" class="consensus-needle" style="left: 82%;"></div>
+            </div>
+            <div class="consensus-scale-labels">
+              <span class="text-short">-100 SHORT</span>
+              <span>0 WAIT</span>
+              <span class="text-long">+100 LONG</span>
+            </div>
+
+            <div id="exec-recommendation-banner" class="recommended-action-banner long">
+              <span id="exec-rec-side">REC: LONG BTCUSDT</span>
+              <span id="exec-rec-rr">R:R 1:1.83</span>
+            </div>
+          </div>
+
+          <!-- 2. Editable Margin Allocation Input (Default 25 USDT = 25% of 100 USDT Capital Pool) -->
+          <div class="exec-block">
+            <div class="block-label-row">
+              <label for="input-order-margin">Scalp Margin Allocation (Editable)</label>
+              <span id="avail-margin-label" class="mono text-cyan">Avail: $100.00</span>
+            </div>
+            <div class="input-field-wrap">
+              <input id="input-order-margin" type="number" min="5" max="1000000" step="5" value="25" />
+              <span class="input-unit">USDT</span>
+            </div>
+            <div class="allocation-presets">
+              <button type="button" class="pct-btn active" data-margin-pct="0.25">25% (Rec)</button>
+              <button type="button" class="pct-btn" data-margin-pct="0.50">50%</button>
+              <button type="button" class="pct-btn" data-margin-pct="0.75">75%</button>
+              <button type="button" class="pct-btn" data-margin-pct="1.00">100%</button>
+            </div>
+          </div>
+
+          <!-- 3. Leverage Slider & Input (1x to 25x, Default 5x) -->
+          <div class="exec-block">
+            <div class="block-label-row">
+              <label for="slider-leverage">Scalp Leverage</label>
+              <span id="notional-readout" class="mono text-secondary">Notional: $500.00</span>
+            </div>
+            <div class="leverage-control-row">
+              <input id="slider-leverage" type="range" class="terminal-slider" min="1" max="25" step="1" value="5" />
+              <input id="input-leverage" type="number" class="leverage-num-input" min="1" max="25" step="1" value="5" aria-label="Leverage Multiplier" />
+            </div>
+            <div class="allocation-presets">
+              <button type="button" class="pct-btn" data-lev="2">2x</button>
+              <button type="button" class="pct-btn active" data-lev="5">5x</button>
+              <button type="button" class="pct-btn" data-lev="10">10x</button>
+              <button type="button" class="pct-btn" data-lev="20">20x</button>
+            </div>
+          </div>
+
+          <!-- 4. TP / SL Geometry Config (ATR Auto-Geometry vs Manual Custom Price) -->
+          <div class="exec-block">
+            <div class="block-label-row">
+              <span>15m TP / SL Exit Geometry</span>
+              <button id="btn-sync-atr" type="button" class="panel-badge" style="cursor:pointer; color:var(--accent-cyan);" title="Snap TP and SL back to RISK-04 15m ATR optimal targets">
+                ↻ Sync ATR
+              </button>
+            </div>
+
+            <div class="geometry-mode-tabs">
+              <button id="btn-geo-atr" type="button" class="geo-mode-btn active">RISK-04 ATR Auto</button>
+              <button id="btn-geo-manual" type="button" class="geo-mode-btn">Manual / Drag Price</button>
+            </div>
+
+            <!-- ATR Multipliers Row (Visible in ATR mode) -->
+            <div id="atr-multipliers-row" class="tpsl-grid">
+              <div class="tpsl-field-box tp">
+                <label class="tpsl-field-label" for="input-tp-atr">
+                  <span>TP ATR Mult</span>
+                  <span id="tp-pct-label">+1.10%</span>
+                </label>
+                <div class="input-field-wrap">
+                  <input id="input-tp-atr" type="number" min="0.5" max="10" step="0.1" value="2.2" />
+                  <span class="input-unit">×ATR</span>
+                </div>
+              </div>
+              <div class="tpsl-field-box sl">
+                <label class="tpsl-field-label" for="input-sl-atr">
+                  <span>SL ATR Mult</span>
+                  <span id="sl-pct-label">-0.60%</span>
+                </label>
+                <div class="input-field-wrap">
+                  <input id="input-sl-atr" type="number" min="0.3" max="8" step="0.1" value="1.2" />
+                  <span class="input-unit">×ATR</span>
+                </div>
+              </div>
+            </div>
+
+            <!-- Exact Editable TP & SL Price Inputs (Always visible & updated by chart drag) -->
+            <div class="tpsl-grid">
+              <div class="tpsl-field-box tp">
+                <label class="tpsl-field-label" for="input-tp-price">
+                  <span>Take-Profit (TP)</span>
+                  <span id="tp-reward-label">+$5.50</span>
+                </label>
+                <div class="input-field-wrap">
+                  <input id="input-tp-price" type="number" step="any" value="95500" />
+                </div>
+              </div>
+              <div class="tpsl-field-box sl">
+                <label class="tpsl-field-label" for="input-sl-price">
+                  <span>Stop-Loss (SL)</span>
+                  <span id="sl-risk-label">-$3.00</span>
+                </label>
+                <div class="input-field-wrap">
+                  <input id="input-sl-price" type="number" step="any" value="93900" />
+                </div>
+              </div>
+            </div>
+
+            <!-- Geometry Summary Table -->
+            <div class="geometry-summary-table">
+              <div class="geo-summary-row">
+                <span class="geo-summary-label">Est. Entry / Qty</span>
+                <span id="summary-entry-qty" class="geo-summary-val">$94,500.00 • 0.0053 BTC</span>
+              </div>
+              <div class="geo-summary-row">
+                <span class="geo-summary-label">TP Target Profit (ROE)</span>
+                <span id="summary-tp-profit" class="geo-summary-val text-long">+$11.00 USDT (+11.0%)</span>
+              </div>
+              <div class="geo-summary-row">
+                <span class="geo-summary-label">SL Max Risk (ROE)</span>
+                <span id="summary-sl-loss" class="geo-summary-val text-short">-$6.00 USDT (-6.0%)</span>
+              </div>
+              <div class="geo-summary-row">
+                <span class="geo-summary-label">Risk : Reward / Est. Liq</span>
+                <span id="summary-rr-liq" class="geo-summary-val">1 : 1.83 • Liq $76,545</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- 5. Primary EXECUTE SWARM LONG / SHORT Buttons -->
+          <div class="execution-buttons-grid">
+            <button id="btn-exec-long" type="button" class="exec-order-btn long-btn">
+              <span>LONG / BUY</span>
+              <small id="btn-long-sub">15m TP/SL Armed</small>
+            </button>
+            <button id="btn-exec-short" type="button" class="exec-order-btn short-btn">
+              <span>SHORT / SELL</span>
+              <small id="btn-short-sub">15m TP/SL Armed</small>
+            </button>
+          </div>
+
+          <!-- 6. Auto-Scalp Consensus Threshold Control -->
+          <div class="exec-block auto-consensus-box">
+            <div class="block-label-row">
+              <label for="slider-auto-threshold">Auto-Scalp Trigger Threshold</label>
+              <span id="threshold-readout" class="mono text-cyan">&gt;= 68% Conf</span>
+            </div>
+            <input id="slider-auto-threshold" type="range" class="terminal-slider" min="52" max="90" step="1" value="68" />
+            <div class="pair-submetrics" style="justify-content:space-between;">
+              <span>Aggressive (55%)</span>
+              <span>Balanced (68%)</span>
+              <span>Strict (82%)</span>
+            </div>
+          </div>
+        </div>
+      </aside>
+    </main>
+
+    <!-- ====================================================================
+         3. HYBRID LLM API CONFIGURATION MODAL (FRONTIER REASONING MODELS)
+         ==================================================================== -->
+    <div id="llm-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="llm-modal-title">
+      <div class="modal-dialog">
+        <div class="modal-header">
+          <div id="llm-modal-title" class="modal-title">
+            <span>🧠 EXEC-05 Frontier AI Model Router</span>
+          </div>
+          <button id="btn-close-llm-modal" class="modal-close-btn" aria-label="Close Modal">✕</button>
+        </div>
+
+        <div class="modal-body">
+          <p class="text-secondary" style="font-size:11px; line-height:1.45;">
+            When you connect your AI provider key (e.g. <strong>OpenAI</strong>), all 5 swarm agents automatically route to the optimal models within your connected provider (e.g. <code>gpt-4o-mini</code> for high-speed 8-pair screening and <code>gpt-4o</code> / <code>o3-mini</code> for structure, order-flow, risk geometry, and master consensus).
+          </p>
+
+          <div class="provider-grid" id="llm-provider-grid">
+            <div class="provider-option active" data-provider="NONE">
+              <span class="provider-name">⚡ Quant Ensemble v2</span>
+              <span class="provider-desc">0ms deterministic 5-agent math • Zero API cost</span>
+            </div>
+            <div class="provider-option" data-provider="GEMINI">
+              <span class="provider-name">✦ Google Gemini 2.5</span>
+              <span class="provider-desc">gemini-2.5-pro &amp; 2.5-flash • Frontier quant synthesis</span>
+            </div>
+            <div class="provider-option" data-provider="OPENAI">
+              <span class="provider-name">◎ OpenAI Reasoning</span>
+              <span class="provider-desc">o3-mini &amp; gpt-4o • Deep risk math &amp; TP/SL geometry</span>
+            </div>
+            <div class="provider-option" data-provider="ANTHROPIC">
+              <span class="provider-name">◈ Claude 3.7 Sonnet</span>
+              <span class="provider-desc">claude-3-7-sonnet • Extended market structure critique</span>
+            </div>
+            <div class="provider-option" data-provider="DEEPSEEK" style="grid-column: 1 / -1;">
+              <span class="provider-name">❖ DeepSeek-R1 Reasoner</span>
+              <span class="provider-desc">deepseek-reasoner (R1) &amp; V3 • Chain-of-thought quantitative order-flow &amp; ATR synthesis</span>
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label" for="select-llm-model">Active Frontier AI Model for EXEC-05 Synthesis</label>
+            <select id="select-llm-model" class="form-select">
+              <option value="QUANT_ENSEMBLE_V2">Deterministic Quant Multi-Agent Ensemble (0ms Latency)</option>
+            </select>
+          </div>
+
+          <div id="llm-key-group" class="form-group">
+            <label class="form-label" for="input-llm-key">Provider API Key (Stored Locally in Browser Only)</label>
+            <input id="input-llm-key" type="password" class="form-input" placeholder="Paste Gemini, OpenAI, Anthropic, or DeepSeek API Key..." autocomplete="off" />
+          </div>
+        </div>
+
+        <div class="modal-footer">
+          <button id="btn-test-llm" type="button" class="cmd-btn">Test &amp; Synthesize Active Pair</button>
+          <button id="btn-save-llm" type="button" class="cmd-btn primary">Save AI Model Config</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ====================================================================
+         4. MOBILE QUICK TRADE DOCK & BOTTOM NAVIGATION BAR (Mobile/Tablet UX)
+         ==================================================================== -->
+    <div id="mobile-quick-trade-dock" class="mobile-quick-trade-dock">
+      <div class="mobile-dock-info">
+        <div class="mobile-dock-pair">
+          <strong id="mob-dock-symbol">BTCUSDT</strong>
+          <span id="mob-dock-signal" class="signal-badge long">LONG 78%</span>
+        </div>
+        <div id="mob-dock-tpsl" class="mobile-dock-tpsl">
+          $100×5x • TP +$8.50 / SL -$4.50
+        </div>
+      </div>
+      <div class="mobile-dock-actions">
+        <button id="btn-mob-quick-long" type="button" class="mob-exec-btn long">
+          LONG
+        </button>
+        <button id="btn-mob-quick-short" type="button" class="mob-exec-btn short">
+          SHORT
+        </button>
+      </div>
+    </div>
+
+    <nav id="mobile-bottom-nav" class="mobile-bottom-nav" aria-label="Mobile Workspace Navigation">
+      <button type="button" class="mob-nav-btn active" data-mob-view="chart">
+        <span class="mob-nav-icon">📈</span>
+        <span class="mob-nav-label">15m Chart</span>
+      </button>
+      <button type="button" class="mob-nav-btn" data-mob-view="trade">
+        <span class="mob-nav-icon">⚡</span>
+        <span class="mob-nav-label">Trade &amp; TP/SL</span>
+      </button>
+      <button type="button" class="mob-nav-btn" data-mob-view="swarm">
+        <span class="mob-nav-icon">🧠</span>
+        <span class="mob-nav-label">Swarm &amp; Pairs</span>
+      </button>
+      <button type="button" class="mob-nav-btn" data-mob-view="positions">
+        <span class="mob-nav-icon">💼</span>
+        <span class="mob-nav-label">Positions <span id="mob-nav-pos-badge" class="mob-nav-badge">0</span></span>
+      </button>
+    </nav>
+
+    <!-- Toast Notifications Container -->
+    <div id="toast-container" class="toast-container" aria-live="polite"></div>
+  </div>
+
+  <script type="module" src="./js/app.js?v=13"></script>
+</body>
+</html>

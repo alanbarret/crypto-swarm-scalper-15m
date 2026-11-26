@@ -1,0 +1,5 @@
+# Binaries & Local Logs
+cloudflared
+*.log
+.DS_Store
+node_modules/

@@ -993,7 +993,7 @@ class SwarmScalperApp {
       vwapEl.textContent = `$${this.formatPrice(this.activeSymbol, vwapVal)}`;
     }
     if (countdownEl) {
-      countdownEl.textContent = a.countdownFormatted || '14:59';
+      countdownEl.textContent = a.countdown || '--:--';
     }
   }
 
@@ -1687,6 +1687,7 @@ class SwarmScalperApp {
 
 window.addEventListener('DOMContentLoaded', () => {
   const app = new SwarmScalperApp();
+  window.app = app;
   window.swarmScalperApp = app;
   app.init();
 });

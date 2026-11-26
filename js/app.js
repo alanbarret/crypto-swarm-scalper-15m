@@ -203,6 +203,20 @@ class SwarmScalperApp {
       });
     }
 
+    // Timeframe switcher (1m / 3m / 5m / 15m)
+    document.querySelectorAll('.tf-btn').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const tf = btn.dataset.tf;
+        if (tf === this.marketFeed.getTimeframe()) return;
+        document.querySelectorAll('.tf-btn').forEach(b => b.classList.toggle('active', b === btn));
+        this.showToast(`Switching to ${tf} timeframe...`, 'info');
+        await this.marketFeed.setTimeframe(tf);
+        this.applyTimeframeLabels();
+        
+        this.showToast(`Timeframe set to ${tf}`, 'info');
+      });
+    });
+
     // 4. Step +15m Candle Fast-Forward Button
     const btnStepCandle = document.getElementById('btn-step-candle');
     if (btnStepCandle) {
@@ -607,6 +621,14 @@ class SwarmScalperApp {
   /**
    * Called when a 15m candle closes
    */
+  applyTimeframeLabels() {
+    const tf = this.marketFeed.getTimeframe();
+    const up = tf.toUpperCase();
+    const set = (id, t) => { const el = document.getElementById(id); if (el) el.textContent = t; };
+    set('brand-tf', up); set('perp-tf', `${up} PERP`); set('tf-close-label', `${tf} Close:`);
+    this.updateChartView();
+  }
+
   handle15mCandleClose(symbol, candle, analysis) {
     const rep = this.swarmEngine.evaluatePairSwarm(symbol, this.marketFeed.getAllAnalyses());
     if (rep && (rep.action === 'LONG' || rep.action === 'SHORT') && rep.confidence >= 68) {
@@ -800,7 +822,7 @@ class SwarmScalperApp {
     const badge = document.getElementById('pipeline-pair-badge');
     if (!container) return;
 
-    if (badge) badge.textContent = `${this.activeSymbol} • 15M`;
+    if (badge) badge.textContent = `${this.activeSymbol} • ${this.marketFeed.getTimeframe().toUpperCase()}`;
 
     const rep = this.latestReports[this.activeSymbol];
     if (!rep) return;
@@ -987,7 +1009,7 @@ class SwarmScalperApp {
     const summary = this.executionEngine.getAccountSummary();
 
     const execPairTag = document.getElementById('exec-pair-tag');
-    if (execPairTag) execPairTag.textContent = `${this.activeSymbol} • 15M`;
+    if (execPairTag) execPairTag.textContent = `${this.activeSymbol} • ${this.marketFeed.getTimeframe().toUpperCase()}`;
 
     // 1. Consensus Gauge
     const signalTitle = document.getElementById('exec-signal-title');

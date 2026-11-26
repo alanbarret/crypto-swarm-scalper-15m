@@ -26,7 +26,10 @@ export const PAIR_METADATA = {
   AVAXUSDT: { base: 'AVAX', quote: 'USDT', seedPrice: 38.50,   decimals: 2, baseVol: 42000, atrPctSeed: 0.0092 }
 };
 
-const FIFTEEN_MIN_MS = 15 * 60 * 1000;
+const TF_OPTIONS = { '1m': 60000, '3m': 180000, '5m': 300000, '15m': 900000 };
+let TF_MS = TF_OPTIONS['15m'];
+let TF_LABEL = '15m';
+const bars24h = () => Math.round(86400000 / TF_MS);
 
 /**
  * Quantitative Technical Indicators Suite for 15-Minute Crypto Scalping
@@ -283,9 +286,9 @@ export const INDICATORS = {
 
     // Normalize live forming candle volume against elapsed fraction of 15m bar so RVOL is accurate
     const now = Date.now();
-    const isHistoricalClosed = last.isClosed || (now - (last.time || 0) >= FIFTEEN_MIN_MS);
-    const elapsedMs = Math.max(45000, Math.min(FIFTEEN_MIN_MS, now - (last.time || now - 300000)));
-    const paceFactor = Math.min(2.8, Math.max(0.45, FIFTEEN_MIN_MS / elapsedMs));
+    const isHistoricalClosed = last.isClosed || (now - (last.time || 0) >= TF_MS);
+    const elapsedMs = Math.max(45000, Math.min(TF_MS, now - (last.time || now - 300000)));
+    const paceFactor = Math.min(2.8, Math.max(0.45, TF_MS / elapsedMs));
     const projectedVol = isHistoricalClosed ? last.volume : last.volume * Math.min(1.65, Math.sqrt(paceFactor));
     const rvol = avgVol > 0 ? Number((projectedVol / avgVol).toFixed(2)) : 1.0;
 
@@ -416,7 +419,7 @@ export const INDICATORS = {
 
     // 15m candle countdown remaining
     const now = Date.now();
-    const candleCloseTime = (Math.floor(now / FIFTEEN_MIN_MS) + 1) * FIFTEEN_MIN_MS;
+    const candleCloseTime = (Math.floor(now / TF_MS) + 1) * TF_MS;
     const remainingMs = Math.max(0, candleCloseTime - now);
     const remMin = Math.floor(remainingMs / 60000);
     const remSec = Math.floor((remainingMs % 60000) / 1000);
@@ -552,7 +555,7 @@ export class MarketFeed {
    */
   _seedAllSimulatedHistory() {
     const now = Date.now();
-    const currentBarOpen = Math.floor(now / FIFTEEN_MIN_MS) * FIFTEEN_MIN_MS;
+    const currentBarOpen = Math.floor(now / TF_MS) * TF_MS;
     const totalBars = 120;
 
     this.pairs.forEach((symbol, pairIdx) => {
@@ -590,7 +593,7 @@ export class MarketFeed {
       const candles = [];
 
       for (let i = 0; i < totalBars; i++) {
-        const barTime = currentBarOpen - (totalBars - 1 - i) * FIFTEEN_MIN_MS;
+        const barTime = currentBarOpen - (totalBars - 1 - i) * TF_MS;
         const close = this._roundPrice(symbol, rawCloses[i] * scaleFactor);
         const open = i === 0
           ? this._roundPrice(symbol, close * (1 - (rng() - 0.5) * meta.atrPctSeed * 0.5))
@@ -627,12 +630,12 @@ export class MarketFeed {
         shockBoost: 1.0
       };
 
-      const firstOpen = candles[Math.max(0, totalBars - 96)].open;
+      const firstOpen = candles[Math.max(0, totalBars - bars24h())].open;
       const lastClose = candles[totalBars - 1].close;
       this.tickerStatsByPair[symbol] = {
         change24h: firstOpen > 0 ? ((lastClose - firstOpen) / firstOpen) * 100 : 0,
-        high24h: Math.max(...candles.slice(-96).map(c => c.high)),
-        low24h: Math.min(...candles.slice(-96).map(c => c.low))
+        high24h: Math.max(...candles.slice(-bars24h()).map(c => c.high)),
+        low24h: Math.min(...candles.slice(-bars24h()).map(c => c.low))
       };
     });
   }
@@ -655,6 +658,28 @@ export class MarketFeed {
     this._startSimulationLoop();
   }
 
+  /**
+   * Switches chart/analysis timeframe (1m, 3m, 5m, 15m): reseeds history and reconnects live feed
+   */
+  async setTimeframe(tf) {
+    if (!TF_OPTIONS[tf] || tf === TF_LABEL) return TF_LABEL;
+    TF_LABEL = tf;
+    TF_MS = TF_OPTIONS[tf];
+    this._closeWebSocket();
+    this._seedAllSimulatedHistory();
+    this._recomputeAllAnalyses();
+    if (!this.forceSimulated) {
+      const ok = await this.tryConnectLiveBinance();
+      if (!ok) this._setMode('SIMULATED_FEED', `Binance Unreachable -> ${tf} Simulator Active`);
+    } else {
+      this.simulateTick();
+    }
+    if (this.onTick) this.onTick(this.analysesByPair, this.connectionMode);
+    return TF_LABEL;
+  }
+
+  getTimeframe() { return TF_LABEL; }
+
   async init() {
     return this.start();
   }
@@ -675,7 +700,7 @@ export class MarketFeed {
         const timeoutId = setTimeout(() => controller.abort(), 3800);
 
         // Test fetch BTCUSDT 15m klines first
-        const testRes = await fetch(`${baseUrl}/klines?symbol=BTCUSDT&interval=15m&limit=120`, {
+        const testRes = await fetch(`${baseUrl}/klines?symbol=BTCUSDT&interval=${TF_LABEL}&limit=120`, {
           signal: controller.signal
         });
         clearTimeout(timeoutId);
@@ -691,7 +716,7 @@ export class MarketFeed {
               this._ingestBinanceKlines(symbol, btcData);
               return;
             }
-            const res = await fetch(`${baseUrl}/klines?symbol=${symbol}&interval=15m&limit=120`);
+            const res = await fetch(`${baseUrl}/klines?symbol=${symbol}&interval=${TF_LABEL}&limit=120`);
             if (res.ok) {
               const raw = await res.json();
               if (Array.isArray(raw) && raw.length > 20) {
@@ -730,12 +755,12 @@ export class MarketFeed {
     }));
     this.candlesByPair[symbol] = parsed;
 
-    const firstOpen = parsed[Math.max(0, parsed.length - 96)].open;
+    const firstOpen = parsed[Math.max(0, parsed.length - bars24h())].open;
     const lastClose = parsed[parsed.length - 1].close;
     this.tickerStatsByPair[symbol] = {
       change24h: firstOpen > 0 ? ((lastClose - firstOpen) / firstOpen) * 100 : 0,
-      high24h: Math.max(...parsed.slice(-96).map(c => c.high)),
-      low24h: Math.min(...parsed.slice(-96).map(c => c.low))
+      high24h: Math.max(...parsed.slice(-bars24h()).map(c => c.high)),
+      low24h: Math.min(...parsed.slice(-bars24h()).map(c => c.low))
     };
   }
 
@@ -748,7 +773,7 @@ export class MarketFeed {
     this._closeWebSocket();
 
     try {
-      const streams = this.pairs.map(s => `${s.toLowerCase()}@kline_15m`).join('/');
+      const streams = this.pairs.map(s => `${s.toLowerCase()}@kline_${TF_LABEL}`).join('/');
       const wsUrl = `${wsHost}?streams=${streams}`;
       const ws = new WebSocket(wsUrl);
 
@@ -785,7 +810,7 @@ export class MarketFeed {
           // Update 24h rolling stats from real candles
           const stats = this.tickerStatsByPair[symbol];
           if (stats) {
-            const firstOpen = candles[Math.max(0, candles.length - 96)].open;
+            const firstOpen = candles[Math.max(0, candles.length - bars24h())].open;
             stats.change24h = firstOpen > 0 ? ((incomingCandle.close - firstOpen) / firstOpen) * 100 : 0;
             if (incomingCandle.high > stats.high24h) stats.high24h = incomingCandle.high;
             if (incomingCandle.low < stats.low24h) stats.low24h = incomingCandle.low;
@@ -880,7 +905,7 @@ export class MarketFeed {
    */
   simulateTick() {
     const now = Date.now();
-    const currentBucketTime = Math.floor(now / FIFTEEN_MIN_MS) * FIFTEEN_MIN_MS;
+    const currentBucketTime = Math.floor(now / TF_MS) * TF_MS;
 
     this.pairs.forEach((symbol) => {
       const meta = PAIR_METADATA[symbol];
@@ -950,7 +975,7 @@ export class MarketFeed {
 
       // Update 24h rolling stats
       const stats = this.tickerStatsByPair[symbol];
-      const firstOpen = candles[Math.max(0, candles.length - 96)].open;
+      const firstOpen = candles[Math.max(0, candles.length - bars24h())].open;
       stats.change24h = firstOpen > 0 ? ((nextClose - firstOpen) / firstOpen) * 100 : 0;
       if (nextClose > stats.high24h) stats.high24h = nextClose;
       if (nextClose < stats.low24h) stats.low24h = nextClose;
@@ -1012,7 +1037,7 @@ export class MarketFeed {
       const low = this._roundPrice(symbol, Math.min(open, close) - body * (0.25 + Math.random() * 0.45));
       const volume = Number((meta.baseVol * (1.25 + magMult * 0.55 + Math.random() * 0.4)).toFixed(2));
 
-      const nextBarTime = lastCandle.time + FIFTEEN_MIN_MS;
+      const nextBarTime = lastCandle.time + TF_MS;
       const newCandle = {
         time: nextBarTime,
         open,
@@ -1027,7 +1052,7 @@ export class MarketFeed {
       if (candles.length > 120) candles.shift();
 
       const stats = this.tickerStatsByPair[symbol];
-      const firstOpen = candles[Math.max(0, candles.length - 96)].open;
+      const firstOpen = candles[Math.max(0, candles.length - bars24h())].open;
       stats.change24h = firstOpen > 0 ? ((close - firstOpen) / firstOpen) * 100 : 0;
       if (high > stats.high24h) stats.high24h = high;
       if (low < stats.low24h) stats.low24h = low;

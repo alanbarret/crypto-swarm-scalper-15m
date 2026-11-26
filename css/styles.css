@@ -2651,3 +2651,9 @@ input[type="range"]::-webkit-slider-thumb {
   }
 }
 
+
+/* Timeframe switcher */
+.tf-switch{display:inline-flex;gap:2px;background:#0B0F15;border:1px solid #1E2630;border-radius:6px;padding:2px}
+.tf-btn{background:transparent;border:0;color:#8B949E;font:600 11px/1 inherit;font-family:inherit;padding:6px 9px;border-radius:4px;cursor:pointer;min-height:28px}
+.tf-btn.active{background:#1F6FEB;color:#fff}
+.tf-btn:hover:not(.active){color:#E6EDF3}

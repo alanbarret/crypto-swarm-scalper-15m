@@ -1319,7 +1319,7 @@ class SwarmScalperApp {
       side,
       entryPrice: a.price,
       marginUsdt,
-      leverage: this.alpacaBroker.isEnabled() ? 1 : leverage,
+      leverage,
       tpPrice: Number(tpPrice.toFixed(decimals)),
       slPrice: Number(slPrice.toFixed(decimals)),
       source: rep.action === side ? 'SWARM_SIGNAL' : 'MANUAL_SCALP',
@@ -1800,8 +1800,8 @@ class SwarmScalperApp {
       const opened = this.executionEngine.openPosition({
         ...orderParams,
         entryPrice: fillPrice,
-        leverage: 1,
-        marginUsdt: res.notional,
+        leverage: orderParams.leverage,
+        marginUsdt: orderParams.marginUsdt,
         alpacaMirrored: true,
         alpacaOrderId: res.orderId
       });

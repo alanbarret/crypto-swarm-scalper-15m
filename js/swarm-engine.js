@@ -983,15 +983,16 @@ export class PaperExecutionEngine {
         const cur = Number(ap.current_price || pos.currentPrice || entry);
         const mv = Math.abs(Number(ap.market_value || pos.notionalUsdt || pos.marginUsdt));
         const pnl = Number(ap.unrealized_pl || 0);
+        const margin = pos.marginUsdt || roundToDecimals(mv / (pos.leverage || this.state.leverage || 1), 2);
         reconciled.push({
           ...pos,
           entryPrice: entry,
           currentPrice: cur,
           notionalUsdt: roundToDecimals(mv, 2),
-          marginUsdt: roundToDecimals(mv, 2),
-          leverage: 1,
+          marginUsdt: margin,
+          leverage: pos.leverage || this.state.leverage,
           unrealizedPnl: roundToDecimals(pnl, 2),
-          unrealizedRoePct: mv > 0 ? roundToDecimals((pnl / mv) * 100, 2) : 0,
+          unrealizedRoePct: margin > 0 ? roundToDecimals((pnl / margin) * 100, 2) : 0,
           alpacaMirrored: true
         });
         seen.add(pos.symbol);
@@ -1005,12 +1006,14 @@ export class PaperExecutionEngine {
       const cur = Number(ap.current_price || entry);
       const mv = Math.abs(Number(ap.market_value || 0));
       const pnl = Number(ap.unrealized_pl || 0);
+      const lev = this.state.leverage || 5;
+      const margin = roundToDecimals(mv / lev, 2);
       const a = analysesByPair[sym];
       const atr = a?.atr || entry * 0.005;
       const rp = a
         ? this.swarmEngine.runRiskArchitectAgent(a, 'LONG', {
-            capitalAllocation: mv,
-            leverage: 1,
+            capitalAllocation: margin,
+            leverage: lev,
             slAtrMult: this.state.slAtrMult,
             tpAtrMult: this.state.tpAtrMult
           })
@@ -1025,8 +1028,8 @@ export class PaperExecutionEngine {
         openTime: Date.now(),
         entryPrice: entry,
         currentPrice: cur,
-        marginUsdt: roundToDecimals(mv, 2),
-        leverage: 1,
+        marginUsdt: margin,
+        leverage: lev,
         notionalUsdt: roundToDecimals(mv, 2),
         qty: Number(ap.qty || 0),
         tpPrice: rp.tpPrice,
@@ -1035,7 +1038,7 @@ export class PaperExecutionEngine {
         trailingActive: false,
         bestPrice: Math.max(entry, cur),
         unrealizedPnl: roundToDecimals(pnl, 2),
-        unrealizedRoePct: mv > 0 ? roundToDecimals((pnl / mv) * 100, 2) : 0,
+        unrealizedRoePct: margin > 0 ? roundToDecimals((pnl / margin) * 100, 2) : 0,
         consensusScore: 75,
         confidence: 75,
         thesis: 'Synced from Alpaca Paper Account',
@@ -1045,13 +1048,10 @@ export class PaperExecutionEngine {
 
     this.state.activePositions = reconciled;
 
-    // Wallet balance = free cash/buying power available + total equity reflected
+    // Wallet balance = equity minus margin currently allocated
     const usedMargin = reconciled.reduce((s, p) => s + (p.marginUsdt || 0), 0);
     this.state.initialCapital = equity;
     this.state.walletBalance = roundToDecimals(Math.max(0, equity - usedMargin), 2);
-    if (buyingPower > 0 && this.state.allocatedMarginPerTrade > buyingPower) {
-      this.state.allocatedMarginPerTrade = roundToDecimals(Math.max(10, buyingPower * 0.1), 2);
-    }
     this.saveState();
     this._emitChange();
   }
@@ -1778,7 +1778,7 @@ export class PaperExecutionEngine {
       side: best.action,
       entryPrice: best.price,
       marginUsdt: marginToUse,
-      leverage: alpacaActive ? 1 : this.state.leverage,
+      leverage: this.state.leverage,
       tpPrice: rp.tpPrice,
       slPrice: rp.slPrice,
       source: 'AUTO_SCALP',

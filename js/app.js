@@ -9,6 +9,7 @@
 import { SUPPORTED_PAIRS, PAIR_METADATA, MarketFeed } from './market-feed.js?v=12';
 import { SwarmEngine, PaperExecutionEngine } from './swarm-engine.js?v=12';
 import { CandlestickChart } from './chart-renderer.js?v=12';
+import { AlpacaPaperBroker } from './alpaca-broker.js?v=1';
 
 class SwarmScalperApp {
   constructor() {
@@ -18,6 +19,7 @@ class SwarmScalperApp {
     this.manualSlPrice = null;
     this.activeBlotterTab = 'positions';
     this.selectedLlmProvider = 'NONE';
+    this.alpacaBroker = new AlpacaPaperBroker();
 
     // Initialize SwarmEngine & PaperExecutionEngine
     this.swarmEngine = new SwarmEngine({
@@ -107,6 +109,7 @@ class SwarmScalperApp {
     const llmKeyInput = document.getElementById('input-llm-key');
     if (llmKeyInput) llmKeyInput.value = summary.llmConfig?.apiKey || '';
     this.updateLlmBadge();
+    this.updateAlpacaBadge();
   }
 
   /**
@@ -480,6 +483,43 @@ class SwarmScalperApp {
       this.updateLlmBadge();
       this.renderAgentPipeline();
       await this.triggerLiveLlmSynthesis(this.activeSymbol);
+    });
+
+    // 13B. Alpaca Markets Paper Trading Modal
+    const alpacaModal = document.getElementById('alpaca-modal');
+    document.getElementById('btn-alpaca-config')?.addEventListener('click', () => {
+      this.syncAlpacaModalUI();
+      alpacaModal?.classList.remove('hidden');
+    });
+    document.getElementById('btn-close-alpaca-modal')?.addEventListener('click', () => {
+      alpacaModal?.classList.add('hidden');
+    });
+    alpacaModal?.addEventListener('click', (e) => {
+      if (e.target === alpacaModal) alpacaModal.classList.add('hidden');
+    });
+
+    document.getElementById('btn-test-alpaca')?.addEventListener('click', async () => {
+      await this.handleTestAlpacaConnection();
+    });
+
+    document.getElementById('btn-save-alpaca')?.addEventListener('click', async () => {
+      const enabled = Boolean(document.getElementById('chk-alpaca-enabled')?.checked);
+      const apiKey = document.getElementById('input-alpaca-key')?.value.trim() || '';
+      const apiSecret = document.getElementById('input-alpaca-secret')?.value.trim() || '';
+
+      this.alpacaBroker.saveConfig({ enabled, apiKey, apiSecret });
+      if (enabled && apiKey && apiSecret) {
+        const ok = await this.handleTestAlpacaConnection();
+        if (!ok) return;
+      }
+      this.updateAlpacaBadge();
+      alpacaModal?.classList.add('hidden');
+      this.showToast(
+        this.alpacaBroker.isEnabled()
+          ? 'Alpaca Paper Trading active (paper-api.alpaca.markets)'
+          : 'Alpaca Paper Trading saved (Mirroring Disabled)',
+        'info'
+      );
     });
 
     // 14. Mobile Bottom Navigation Tabs & Mobile Quick Trade Dock (Long/Short)
@@ -1618,6 +1658,70 @@ class SwarmScalperApp {
     });
   }
 
+  updateAlpacaBadge() {
+    const btn = document.getElementById('btn-alpaca-config');
+    const lbl = document.getElementById('alpaca-status-label');
+    if (!btn || !lbl) return;
+    if (this.alpacaBroker.isEnabled()) {
+      btn.classList.add('connected');
+      const eq = this.alpacaBroker.account?.equity;
+      lbl.textContent = eq ? `🦙 Alpaca $${Number(eq).toLocaleString('en-US', { maximumFractionDigits: 0 })}` : '🦙 Alpaca ON';
+    } else {
+      btn.classList.remove('connected');
+      lbl.textContent = '🦙 Alpaca Paper';
+    }
+  }
+
+  syncAlpacaModalUI() {
+    const chk = document.getElementById('chk-alpaca-enabled');
+    const keyInput = document.getElementById('input-alpaca-key');
+    const secInput = document.getElementById('input-alpaca-secret');
+    if (chk) chk.checked = this.alpacaBroker.config.enabled;
+    if (keyInput) keyInput.value = this.alpacaBroker.config.apiKey;
+    if (secInput) secInput.value = this.alpacaBroker.config.apiSecret;
+  }
+
+  async handleTestAlpacaConnection() {
+    const apiKey = document.getElementById('input-alpaca-key')?.value.trim() || '';
+    const apiSecret = document.getElementById('input-alpaca-secret')?.value.trim() || '';
+    const box = document.getElementById('alpaca-status-box');
+    const details = document.getElementById('alpaca-status-details');
+    const btn = document.getElementById('btn-test-alpaca');
+
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = 'Testing...';
+    }
+    try {
+      const info = await this.alpacaBroker.testConnection({ apiKey, apiSecret });
+      if (box && details) {
+        box.classList.remove('hidden', 'error');
+        box.classList.add('ok');
+        details.innerHTML = `
+          <div><strong>Connected:</strong> ${info.accountNumber} (${info.status}) • Crypto: <strong>${info.cryptoStatus}</strong></div>
+          <div><strong>Paper Equity:</strong> $${info.equity.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} • <strong>Buying Power:</strong> $${info.buyingPower.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
+          <div style="color:var(--text-muted); margin-top:2px;">Tradable crypto pairs: ${info.tradablePairs.length} active</div>
+        `;
+      }
+      this.updateAlpacaBadge();
+      this.showToast(`Alpaca Paper connected: $${info.equity.toFixed(2)} Equity`, 'long');
+      return true;
+    } catch (err) {
+      if (box && details) {
+        box.classList.remove('hidden', 'ok');
+        box.classList.add('error');
+        details.textContent = `Connection failed: ${err.message}`;
+      }
+      this.showToast(`Alpaca Error: ${err.message}`, 'warn');
+      return false;
+    } finally {
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = 'Test Connection';
+      }
+    }
+  }
+
   handleTradeEvent(evt) {
     if (!evt) return;
     if (evt.type === 'OPEN') {
@@ -1626,6 +1730,21 @@ class SwarmScalperApp {
         `Opened ${p.side} ${p.symbol} @ $${this.formatPrice(p.symbol, p.entryPrice)} ($${p.marginUsdt} × ${p.leverage}x) • TP $${this.formatPrice(p.symbol, p.tpPrice)} | SL $${this.formatPrice(p.symbol, p.slPrice)}`,
         p.side === 'LONG' ? 'long' : 'short'
       );
+
+      if (this.alpacaBroker.isEnabled()) {
+        this.alpacaBroker.mirrorOpen(p).then((res) => {
+          if (res.ok) {
+            this.executionEngine.addAgentLog('EXEC-05', p.symbol, 'ALPACA_ORDER', `Alpaca Paper BUY ${res.symbol} ($${res.notional}) submitted • ID ${res.orderId}`);
+            this.showToast(`Alpaca Paper BUY ${res.symbol} ($${res.notional}) submitted`, 'long');
+            this.executionEngine.saveState();
+          } else if (res.reason) {
+            this.executionEngine.addAgentLog('EXEC-05', p.symbol, 'ALPACA_SKIP', res.reason);
+          }
+        }).catch((err) => {
+          this.executionEngine.addAgentLog('EXEC-05', p.symbol, 'ALPACA_ERR', `Alpaca order failed: ${err.message}`);
+          this.showToast(`Alpaca Order Failed: ${err.message}`, 'warn');
+        });
+      }
     } else if (evt.type === 'CLOSE') {
       const t = evt.trade;
       const sign = t.realizedPnl >= 0 ? '+' : '';
@@ -1633,6 +1752,18 @@ class SwarmScalperApp {
         `${t.reason}: Closed ${t.side} ${t.symbol} @ $${this.formatPrice(t.symbol, t.exitPrice)} • PnL: ${sign}$${t.realizedPnl.toFixed(2)} USDT (${sign}${t.realizedRoePct.toFixed(1)}%)`,
         t.realizedPnl >= 0 ? 'long' : 'short'
       );
+
+      if (this.alpacaBroker.isEnabled() && t.alpacaMirrored) {
+        this.alpacaBroker.mirrorClose(t).then((res) => {
+          if (res.ok) {
+            this.executionEngine.addAgentLog('EXEC-05', t.symbol, 'ALPACA_EXIT', `Alpaca Paper closed ${res.symbol} (${t.reason})`);
+            this.showToast(`Alpaca Paper closed ${res.symbol}`, 'info');
+          }
+        }).catch((err) => {
+          this.executionEngine.addAgentLog('EXEC-05', t.symbol, 'ALPACA_ERR', `Alpaca close failed: ${err.message}`);
+          this.showToast(`Alpaca Close Failed: ${err.message}`, 'warn');
+        });
+      }
     }
   }
 

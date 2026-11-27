@@ -2651,3 +2651,30 @@ input[type="range"]::-webkit-slider-thumb {
   }
 }
 
+
+/* Alpaca Paper Trading button & status box */
+.alpaca-btn {
+  border-color: rgba(250, 204, 21, 0.35);
+  color: #FCD34D;
+}
+.alpaca-btn.connected {
+  border-color: rgba(16, 185, 129, 0.55);
+  background: rgba(16, 185, 129, 0.14);
+  color: #10B981;
+}
+.alpaca-status-box {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: 6px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-elevated);
+}
+.alpaca-status-box.ok {
+  border-color: rgba(16, 185, 129, 0.45);
+  background: rgba(16, 185, 129, 0.08);
+}
+.alpaca-status-box.error {
+  border-color: rgba(244, 63, 94, 0.45);
+  background: rgba(244, 63, 94, 0.08);
+  color: #FB7185;
+}

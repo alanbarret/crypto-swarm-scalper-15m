@@ -1460,6 +1460,7 @@ export class PaperExecutionEngine {
       realizedPnl,
       realizedRoePct,
       reason,
+      alpacaMirrored: Boolean(pos.alpacaMirrored),
       balanceAfter: this.state.walletBalance
     };
 

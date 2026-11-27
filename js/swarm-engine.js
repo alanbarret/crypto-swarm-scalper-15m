@@ -942,9 +942,118 @@ export class PaperExecutionEngine {
     this.swarmEngine = swarmEngine;
     this.onStateChange = options.onStateChange || null;
     this.onTradeEvent = options.onTradeEvent || null;
+    this.alpacaBroker = options.alpacaBroker || null;
+    this.onBrokerOpenRequest = options.onBrokerOpenRequest || null;
+    this.onBrokerCloseRequest = options.onBrokerCloseRequest || null;
+    this._pendingBrokerCloses = new Set();
+    this._pendingBrokerOpen = false;
 
     this.state = this._getDefaultState();
     this.loadState();
+  }
+
+  setBrokerHooks({ alpacaBroker, onBrokerOpenRequest, onBrokerCloseRequest }) {
+    this.alpacaBroker = alpacaBroker || null;
+    this.onBrokerOpenRequest = onBrokerOpenRequest || null;
+    this.onBrokerCloseRequest = onBrokerCloseRequest || null;
+  }
+
+  /**
+   * Synchronizes PaperExecutionEngine wallet & activePositions with real Alpaca Paper account
+   */
+  syncWithAlpacaAccount(accountInfo, alpacaPositions = [], analysesByPair = {}) {
+    if (!accountInfo) return;
+    const equity = roundToDecimals(Number(accountInfo.equity || accountInfo.cash || 0), 2);
+    const buyingPower = roundToDecimals(Number(accountInfo.buyingPower || accountInfo.cash || 0), 2);
+
+    // Map open Alpaca positions by Binance-style symbol (e.g. BTCUSD -> BTCUSDT)
+    const alpacaBySym = new Map();
+    (alpacaPositions || []).forEach((ap) => {
+      const sym = this.alpacaBroker ? this.alpacaBroker.fromAlpacaSymbol(ap.symbol) : ap.symbol;
+      alpacaBySym.set(sym, ap);
+    });
+
+    // Keep existing local TP/SL metadata for positions still open on Alpaca; drop any closed externally
+    const reconciled = [];
+    const seen = new Set();
+    for (const pos of this.state.activePositions) {
+      const ap = alpacaBySym.get(pos.symbol);
+      if (ap) {
+        const entry = Number(ap.avg_entry_price || pos.entryPrice);
+        const cur = Number(ap.current_price || pos.currentPrice || entry);
+        const mv = Math.abs(Number(ap.market_value || pos.notionalUsdt || pos.marginUsdt));
+        const pnl = Number(ap.unrealized_pl || 0);
+        reconciled.push({
+          ...pos,
+          entryPrice: entry,
+          currentPrice: cur,
+          notionalUsdt: roundToDecimals(mv, 2),
+          marginUsdt: roundToDecimals(mv, 2),
+          leverage: 1,
+          unrealizedPnl: roundToDecimals(pnl, 2),
+          unrealizedRoePct: mv > 0 ? roundToDecimals((pnl / mv) * 100, 2) : 0,
+          alpacaMirrored: true
+        });
+        seen.add(pos.symbol);
+      }
+    }
+
+    // Add any Alpaca open positions that weren't in local state yet
+    alpacaBySym.forEach((ap, sym) => {
+      if (seen.has(sym)) return;
+      const entry = Number(ap.avg_entry_price || 0);
+      const cur = Number(ap.current_price || entry);
+      const mv = Math.abs(Number(ap.market_value || 0));
+      const pnl = Number(ap.unrealized_pl || 0);
+      const a = analysesByPair[sym];
+      const atr = a?.atr || entry * 0.005;
+      const rp = a
+        ? this.swarmEngine.runRiskArchitectAgent(a, 'LONG', {
+            capitalAllocation: mv,
+            leverage: 1,
+            slAtrMult: this.state.slAtrMult,
+            tpAtrMult: this.state.tpAtrMult
+          })
+        : { tpPrice: entry + atr * this.state.tpAtrMult, slPrice: entry - atr * this.state.slAtrMult };
+
+      reconciled.push({
+        id: `alp_${ap.asset_id || sym}_${Date.now()}`,
+        symbol: sym,
+        side: 'LONG',
+        source: 'ALPACA_SYNC',
+        feedMode: 'LIVE_BINANCE',
+        openTime: Date.now(),
+        entryPrice: entry,
+        currentPrice: cur,
+        marginUsdt: roundToDecimals(mv, 2),
+        leverage: 1,
+        notionalUsdt: roundToDecimals(mv, 2),
+        qty: Number(ap.qty || 0),
+        tpPrice: rp.tpPrice,
+        slPrice: rp.slPrice,
+        initialSlPrice: rp.slPrice,
+        trailingActive: false,
+        bestPrice: Math.max(entry, cur),
+        unrealizedPnl: roundToDecimals(pnl, 2),
+        unrealizedRoePct: mv > 0 ? roundToDecimals((pnl / mv) * 100, 2) : 0,
+        consensusScore: 75,
+        confidence: 75,
+        thesis: 'Synced from Alpaca Paper Account',
+        alpacaMirrored: true
+      });
+    });
+
+    this.state.activePositions = reconciled;
+
+    // Wallet balance = free cash/buying power available + total equity reflected
+    const usedMargin = reconciled.reduce((s, p) => s + (p.marginUsdt || 0), 0);
+    this.state.initialCapital = equity;
+    this.state.walletBalance = roundToDecimals(Math.max(0, equity - usedMargin), 2);
+    if (buyingPower > 0 && this.state.allocatedMarginPerTrade > buyingPower) {
+      this.state.allocatedMarginPerTrade = roundToDecimals(Math.max(10, buyingPower * 0.1), 2);
+    }
+    this.saveState();
+    this._emitChange();
   }
 
   _getDefaultState(initialCapital = 100.0) {
@@ -1604,7 +1713,17 @@ export class PaperExecutionEngine {
 
     // Execute queued closes
     positionsToClose.forEach((item) => {
-      this.closePosition(item.id, item.exitPrice, item.reason);
+      if (this.alpacaBroker && this.alpacaBroker.isEnabled() && this.onBrokerCloseRequest) {
+        if (this._pendingBrokerCloses.has(item.id)) return;
+        const pos = this.state.activePositions.find((p) => p.id === item.id);
+        if (!pos) return;
+        this._pendingBrokerCloses.add(item.id);
+        Promise.resolve(this.onBrokerCloseRequest(pos, item.exitPrice, item.reason)).finally(() => {
+          this._pendingBrokerCloses.delete(item.id);
+        });
+      } else {
+        this.closePosition(item.id, item.exitPrice, item.reason);
+      }
     });
 
     // Auto-Scalp Execution Check
@@ -1623,10 +1742,18 @@ export class PaperExecutionEngine {
    * Finds the highest-conviction 15m swarm signal above user threshold and opens an Auto-Scalp position
    */
   _tryAutoScalpEntry(reports) {
+    const alpacaActive = Boolean(this.alpacaBroker && this.alpacaBroker.isEnabled());
+    if (alpacaActive && this._pendingBrokerOpen) return;
+
     const candidates = Object.values(reports || {})
       .filter((r) => {
         if (!r || r.riskPlan?.veto) return false;
-        if (r.action !== 'LONG' && r.action !== 'SHORT') return false;
+        if (alpacaActive) {
+          if (r.action !== 'LONG') return false;
+          if (!this.alpacaBroker.isPairTradable(r.symbol)) return false;
+        } else {
+          if (r.action !== 'LONG' && r.action !== 'SHORT') return false;
+        }
         if (r.confidence < this.state.autoScalpThreshold) return false;
         if (!r.agentsAligned) return false;
         const alreadyOpen = this.state.activePositions.some(p => p.symbol === r.symbol);
@@ -1646,19 +1773,28 @@ export class PaperExecutionEngine {
     const marginToUse = Math.min(avail, this.state.allocatedMarginPerTrade);
     if (marginToUse < 5) return;
 
-    this.openPosition({
+    const orderParams = {
       symbol: best.symbol,
       side: best.action,
       entryPrice: best.price,
       marginUsdt: marginToUse,
-      leverage: this.state.leverage,
+      leverage: alpacaActive ? 1 : this.state.leverage,
       tpPrice: rp.tpPrice,
       slPrice: rp.slPrice,
       source: 'AUTO_SCALP',
       consensusScore: best.consensusScore,
       confidence: best.confidence,
       thesis: best.agents.exec.reasoning
-    });
+    };
+
+    if (alpacaActive && this.onBrokerOpenRequest) {
+      this._pendingBrokerOpen = true;
+      Promise.resolve(this.onBrokerOpenRequest(orderParams)).finally(() => {
+        this._pendingBrokerOpen = false;
+      });
+    } else {
+      this.openPosition(orderParams);
+    }
   }
 
   /**

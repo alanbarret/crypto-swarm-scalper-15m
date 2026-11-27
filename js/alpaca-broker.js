@@ -19,6 +19,13 @@ const BINANCE_TO_ALPACA_MAP = {
   AVAXUSDT: 'AVAX/USD'
 };
 
+const ALPACA_TO_BINANCE_MAP = Object.fromEntries(
+  Object.entries(BINANCE_TO_ALPACA_MAP).flatMap(([bin, alp]) => [
+    [alp, bin],
+    [alp.replace('/', ''), bin]
+  ])
+);
+
 export class AlpacaPaperBroker {
   constructor() {
     this.config = {
@@ -27,6 +34,7 @@ export class AlpacaPaperBroker {
       apiSecret: ''
     };
     this.account = null;
+    this.positions = [];
     this.tradableCrypto = new Set();
     this.lastError = null;
     this.loadConfig();
@@ -43,7 +51,7 @@ export class AlpacaPaperBroker {
         this.config.apiKey = String(parsed.apiKey || '').trim();
         this.config.apiSecret = String(parsed.apiSecret || '').trim();
       }
-    } catch (err) {
+    } catch {
       // Ignore malformed storage
     }
   }
@@ -56,7 +64,7 @@ export class AlpacaPaperBroker {
       if (typeof localStorage !== 'undefined') {
         localStorage.setItem(ALPACA_STORAGE_KEY, JSON.stringify(this.config));
       }
-    } catch (err) {
+    } catch {
       // Ignore storage quota errors
     }
   }
@@ -81,13 +89,18 @@ export class AlpacaPaperBroker {
     return this.toAlpacaSymbol(binanceSymbol).replace('/', '');
   }
 
-  _headers() {
-    return {
-      'APCA-API-KEY-ID': this.config.apiKey,
-      'APCA-API-SECRET-KEY': this.config.apiSecret,
-      'Content-Type': 'application/json',
-      Accept: 'application/json'
-    };
+  fromAlpacaSymbol(alpacaSymbol) {
+    const clean = String(alpacaSymbol || '').toUpperCase();
+    if (ALPACA_TO_BINANCE_MAP[clean]) return ALPACA_TO_BINANCE_MAP[clean];
+    const noSlash = clean.replace('/', '');
+    if (ALPACA_TO_BINANCE_MAP[noSlash]) return ALPACA_TO_BINANCE_MAP[noSlash];
+    if (noSlash.endsWith('USD')) return `${noSlash}T`;
+    return noSlash;
+  }
+
+  isPairTradable(binanceSymbol) {
+    if (this.tradableCrypto.size === 0) return true;
+    return this.tradableCrypto.has(this.toAlpacaSymbol(binanceSymbol));
   }
 
   async _request(path, options = {}, overrideCreds = null) {
@@ -152,63 +165,89 @@ export class AlpacaPaperBroker {
   }
 
   /**
-   * Mirrors a LONG trade entry onto Alpaca Paper Trading (POST /v2/orders).
-   * Note: Alpaca Crypto Spot is LONG-only; SHORTs are skipped cleanly.
+   * Fetches live Alpaca Paper account balance and open positions
    */
-  async mirrorOpen(position) {
-    if (!this.isEnabled()) return { skipped: true, reason: 'Alpaca Paper disabled' };
+  async syncAccountAndPositions() {
+    if (!this.isEnabled()) return null;
+    const [account, positions] = await Promise.all([
+      this._request('/v2/account', { method: 'GET' }),
+      this._request('/v2/positions', { method: 'GET' })
+    ]);
+    this.account = account;
+    this.positions = Array.isArray(positions) ? positions : [];
+    return {
+      account: {
+        accountNumber: account.account_number,
+        status: account.status,
+        equity: Number(account.equity || 0),
+        cash: Number(account.cash || 0),
+        buyingPower: Number(account.buying_power || 0),
+        cryptoStatus: account.crypto_status || 'ACTIVE'
+      },
+      positions: this.positions
+    };
+  }
 
-    if (position.side !== 'LONG') {
-      return {
-        skipped: true,
-        reason: 'Alpaca Crypto Spot is LONG-only; SHORT simulated locally'
-      };
+  /**
+   * Submits a real market order to Alpaca Paper API (POST /v2/orders) and checks fill
+   */
+  async submitOrder({ symbol, side, notionalUsd, clientOrderId }) {
+    if (!this.isEnabled()) {
+      throw new Error('Alpaca Paper Trading is not enabled.');
+    }
+    if (side !== 'LONG') {
+      throw new Error('Alpaca Crypto Spot is LONG-only (SHORT not supported).');
     }
 
-    const alpacaSymbol = this.toAlpacaSymbol(position.symbol);
-    if (this.tradableCrypto.size > 0 && !this.tradableCrypto.has(alpacaSymbol)) {
-      return {
-        skipped: true,
-        reason: `${alpacaSymbol} not tradable on Alpaca Paper`
-      };
+    const alpacaSymbol = this.toAlpacaSymbol(symbol);
+    if (!this.isPairTradable(symbol)) {
+      throw new Error(`${alpacaSymbol} is not tradable on Alpaca Paper.`);
     }
 
-    const notional = Math.max(1, Number(position.notionalUsdt || position.notionalUsd || position.marginUsdt || 10));
+    const notional = Math.max(1, Number(notionalUsd || 10));
     const payload = {
       symbol: alpacaSymbol,
       notional: notional.toFixed(2),
       side: 'buy',
       type: 'market',
       time_in_force: 'gtc',
-      client_order_id: `swarm_${position.id}`.slice(0, 48)
+      client_order_id: String(clientOrderId || `swarm_${Date.now()}`).slice(0, 48)
     };
 
-    const order = await this._request('/v2/orders', {
+    let order = await this._request('/v2/orders', {
       method: 'POST',
       body: JSON.stringify(payload)
     });
 
-    position.alpacaMirrored = true;
-    position.alpacaOrderId = order.id;
-    position.alpacaSymbol = alpacaSymbol;
+    // Briefly poll for fill price if market order hasn't settled in the first response
+    for (let i = 0; i < 3 && (!order.filled_avg_price || Number(order.filled_avg_price) <= 0); i++) {
+      await new Promise((r) => setTimeout(r, 350));
+      try {
+        order = await this._request(`/v2/orders/${encodeURIComponent(order.id)}`, { method: 'GET' });
+      } catch {
+        break;
+      }
+    }
 
     return {
       ok: true,
       orderId: order.id,
       symbol: alpacaSymbol,
-      notional: payload.notional,
+      notional: Number(payload.notional),
+      filledAvgPrice: Number(order.filled_avg_price || 0),
+      filledQty: Number(order.filled_qty || 0),
       status: order.status
     };
   }
 
   /**
-   * Mirrors a trade exit onto Alpaca Paper Trading (DELETE /v2/positions/{symbol}).
+   * Closes an open position directly on Alpaca Paper API (DELETE /v2/positions/{symbol})
    */
-  async mirrorClose(trade) {
-    if (!this.isEnabled()) return { skipped: true };
-    if (trade.side !== 'LONG') return { skipped: true };
-
-    const posSymbol = this.toAlpacaPositionSymbol(trade.symbol);
+  async closePosition({ symbol }) {
+    if (!this.isEnabled()) {
+      throw new Error('Alpaca Paper Trading is not enabled.');
+    }
+    const posSymbol = this.toAlpacaPositionSymbol(symbol);
     try {
       const closed = await this._request(`/v2/positions/${encodeURIComponent(posSymbol)}`, {
         method: 'DELETE'
@@ -219,9 +258,8 @@ export class AlpacaPaperBroker {
         orderId: closed?.id || null
       };
     } catch (err) {
-      // 404 means position was already closed or never filled on Alpaca
       if (String(err.message).includes('position does not exist') || String(err.message).includes('404')) {
-        return { skipped: true, reason: 'No open Alpaca position' };
+        return { ok: true, alreadyClosed: true, symbol: posSymbol };
       }
       throw err;
     }

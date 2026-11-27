@@ -35,6 +35,12 @@ class SwarmScalperApp {
       onTradeEvent: (evt) => this.handleTradeEvent(evt)
     });
 
+    this.executionEngine.setBrokerHooks({
+      alpacaBroker: this.alpacaBroker,
+      onBrokerOpenRequest: (params) => this.executeBrokerOpen(params),
+      onBrokerCloseRequest: (pos, exitPrice, reason) => this.executeBrokerClose(pos, exitPrice, reason)
+    });
+
     // Initialize 15m Canvas Chart
     this.chart = new CandlestickChart('candlestick-canvas', {
       onTpSlDrag: (dragPayload) => this.handleChartTpSlDrag(dragPayload)
@@ -57,6 +63,16 @@ class SwarmScalperApp {
 
     // Start market feed (probes Binance 15m live REST/WS, falls back to GBM simulator seamlessly)
     await this.marketFeed.init();
+
+    // If Alpaca Paper is enabled, sync live Alpaca balance & positions as primary source of truth
+    if (this.alpacaBroker.isEnabled()) {
+      await this.syncFromAlpaca(false);
+    }
+    setInterval(() => {
+      if (this.alpacaBroker.isEnabled()) {
+        this.syncFromAlpaca(true);
+      }
+    }, 15000);
 
     // Perform initial full swarm evaluation
     this.evaluateAndRenderAll();
@@ -511,13 +527,14 @@ class SwarmScalperApp {
       if (enabled && apiKey && apiSecret) {
         const ok = await this.handleTestAlpacaConnection();
         if (!ok) return;
+        await this.syncFromAlpaca(false);
       }
       this.updateAlpacaBadge();
       alpacaModal?.classList.add('hidden');
       this.showToast(
         this.alpacaBroker.isEnabled()
-          ? 'Alpaca Paper Trading active (paper-api.alpaca.markets)'
-          : 'Alpaca Paper Trading saved (Mirroring Disabled)',
+          ? 'Alpaca Paper active — using Alpaca balance & API for trades'
+          : 'Alpaca Paper saved (Local simulation mode active)',
         'info'
       );
     });
@@ -1297,19 +1314,31 @@ class SwarmScalperApp {
       slPrice = sidePlan.slPrice;
     }
 
-    const res = this.executionEngine.openPosition({
+    const orderParams = {
       symbol: this.activeSymbol,
       side,
       entryPrice: a.price,
       marginUsdt,
-      leverage,
+      leverage: this.alpacaBroker.isEnabled() ? 1 : leverage,
       tpPrice: Number(tpPrice.toFixed(decimals)),
       slPrice: Number(slPrice.toFixed(decimals)),
       source: rep.action === side ? 'SWARM_SIGNAL' : 'MANUAL_SCALP',
       consensusScore: rep.consensusScore,
       confidence: rep.confidence,
       thesis: rep.agents.exec.reasoning
-    });
+    };
+
+    if (this.alpacaBroker.isEnabled()) {
+      this.executeBrokerOpen(orderParams).then((ok) => {
+        if (ok) {
+          this.switchBlotterTab('positions');
+          this.evaluateAndRenderAll();
+        }
+      });
+      return;
+    }
+
+    const res = this.executionEngine.openPosition(orderParams);
 
     if (!res.ok) {
       this.showToast(`Order Rejected: ${res.error}`, 'warn');
@@ -1535,9 +1564,17 @@ class SwarmScalperApp {
           this.showToast(`Moved ${pos.symbol} Stop-Loss to Breakeven ($${pos.entryPrice})`, 'info');
           this.updateChartView();
         } else if (action === 'close') {
-          this.executionEngine.closePosition(posId, pos.currentPrice, 'MANUAL_CLOSE');
-          this.updateChartView();
+          if (this.alpacaBroker.isEnabled()) {
+            this.executeBrokerClose(pos, pos.currentPrice, 'MANUAL_CLOSE').then(() => this.updateChartView());
+          } else {
+            this.executionEngine.closePosition(posId, pos.currentPrice, 'MANUAL_CLOSE');
+            this.updateChartView();
+          }
         } else if (action === 'reverse') {
+          if (this.alpacaBroker.isEnabled()) {
+            this.showToast('Reverse to SHORT is disabled when Alpaca Spot (LONG-only) is active', 'warn');
+            return;
+          }
           const newSide = pos.side === 'LONG' ? 'SHORT' : 'LONG';
           const sym = pos.symbol;
           const margin = pos.marginUsdt;
@@ -1722,6 +1759,92 @@ class SwarmScalperApp {
     }
   }
 
+  async syncFromAlpaca(silent = true) {
+    if (!this.alpacaBroker.isEnabled()) return false;
+    try {
+      const data = await this.alpacaBroker.syncAccountAndPositions();
+      if (!data) return false;
+      this.executionEngine.syncWithAlpacaAccount(
+        data.account,
+        data.positions,
+        this.marketFeed?.analysesByPair || {}
+      );
+      this.syncControlsFromEngineState();
+      this.updateAlpacaBadge();
+      if (!silent) {
+        this.showToast(
+          `Synced Alpaca Paper: $${data.account.equity.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} Equity (${data.positions.length} open)`,
+          'info'
+        );
+      }
+      return true;
+    } catch (err) {
+      if (!silent) {
+        this.showToast(`Alpaca Sync Error: ${err.message}`, 'warn');
+      }
+      return false;
+    }
+  }
+
+  async executeBrokerOpen(orderParams) {
+    try {
+      const notionalUsd = Math.max(1, Number(orderParams.marginUsdt || 10) * Number(orderParams.leverage || 1));
+      const res = await this.alpacaBroker.submitOrder({
+        symbol: orderParams.symbol,
+        side: orderParams.side,
+        notionalUsd,
+        clientOrderId: `swarm_${Date.now()}`
+      });
+
+      const fillPrice = res.filledAvgPrice > 0 ? res.filledAvgPrice : orderParams.entryPrice;
+      const opened = this.executionEngine.openPosition({
+        ...orderParams,
+        entryPrice: fillPrice,
+        leverage: 1,
+        marginUsdt: res.notional,
+        alpacaMirrored: true,
+        alpacaOrderId: res.orderId
+      });
+
+      if (opened?.ok && opened.position) {
+        opened.position.alpacaMirrored = true;
+        opened.position.alpacaOrderId = res.orderId;
+      }
+
+      this.executionEngine.addAgentLog(
+        'EXEC-05',
+        orderParams.symbol,
+        'ALPACA_FILLED',
+        `Alpaca Paper BUY ${res.symbol} ($${res.notional.toFixed(2)}) @ $${this.formatPrice(orderParams.symbol, fillPrice)} • Order ${res.orderId}`
+      );
+      await this.syncFromAlpaca(true);
+      return true;
+    } catch (err) {
+      this.executionEngine.addAgentLog('EXEC-05', orderParams.symbol, 'ALPACA_REJECTED', `Alpaca rejected order: ${err.message}`);
+      this.showToast(`Alpaca Order Rejected: ${err.message}`, 'warn');
+      return false;
+    }
+  }
+
+  async executeBrokerClose(pos, exitPrice, reason) {
+    try {
+      const res = await this.alpacaBroker.closePosition({ symbol: pos.symbol });
+      this.executionEngine.closePosition(pos.id, exitPrice, reason);
+      this.executionEngine.addAgentLog(
+        'EXEC-05',
+        pos.symbol,
+        'ALPACA_CLOSED',
+        `Alpaca Paper closed ${res.symbol} (${reason})`
+      );
+      await this.syncFromAlpaca(true);
+      return true;
+    } catch (err) {
+      this.executionEngine.addAgentLog('EXEC-05', pos.symbol, 'ALPACA_CLOSE_ERR', `Alpaca close failed: ${err.message}`);
+      this.showToast(`Alpaca Close Failed: ${err.message}`, 'warn');
+      return false;
+    }
+  }
+
   handleTradeEvent(evt) {
     if (!evt) return;
     if (evt.type === 'OPEN') {
@@ -1730,21 +1853,6 @@ class SwarmScalperApp {
         `Opened ${p.side} ${p.symbol} @ $${this.formatPrice(p.symbol, p.entryPrice)} ($${p.marginUsdt} × ${p.leverage}x) • TP $${this.formatPrice(p.symbol, p.tpPrice)} | SL $${this.formatPrice(p.symbol, p.slPrice)}`,
         p.side === 'LONG' ? 'long' : 'short'
       );
-
-      if (this.alpacaBroker.isEnabled()) {
-        this.alpacaBroker.mirrorOpen(p).then((res) => {
-          if (res.ok) {
-            this.executionEngine.addAgentLog('EXEC-05', p.symbol, 'ALPACA_ORDER', `Alpaca Paper BUY ${res.symbol} ($${res.notional}) submitted • ID ${res.orderId}`);
-            this.showToast(`Alpaca Paper BUY ${res.symbol} ($${res.notional}) submitted`, 'long');
-            this.executionEngine.saveState();
-          } else if (res.reason) {
-            this.executionEngine.addAgentLog('EXEC-05', p.symbol, 'ALPACA_SKIP', res.reason);
-          }
-        }).catch((err) => {
-          this.executionEngine.addAgentLog('EXEC-05', p.symbol, 'ALPACA_ERR', `Alpaca order failed: ${err.message}`);
-          this.showToast(`Alpaca Order Failed: ${err.message}`, 'warn');
-        });
-      }
     } else if (evt.type === 'CLOSE') {
       const t = evt.trade;
       const sign = t.realizedPnl >= 0 ? '+' : '';
@@ -1752,18 +1860,6 @@ class SwarmScalperApp {
         `${t.reason}: Closed ${t.side} ${t.symbol} @ $${this.formatPrice(t.symbol, t.exitPrice)} • PnL: ${sign}$${t.realizedPnl.toFixed(2)} USDT (${sign}${t.realizedRoePct.toFixed(1)}%)`,
         t.realizedPnl >= 0 ? 'long' : 'short'
       );
-
-      if (this.alpacaBroker.isEnabled() && t.alpacaMirrored) {
-        this.alpacaBroker.mirrorClose(t).then((res) => {
-          if (res.ok) {
-            this.executionEngine.addAgentLog('EXEC-05', t.symbol, 'ALPACA_EXIT', `Alpaca Paper closed ${res.symbol} (${t.reason})`);
-            this.showToast(`Alpaca Paper closed ${res.symbol}`, 'info');
-          }
-        }).catch((err) => {
-          this.executionEngine.addAgentLog('EXEC-05', t.symbol, 'ALPACA_ERR', `Alpaca close failed: ${err.message}`);
-          this.showToast(`Alpaca Close Failed: ${err.message}`, 'warn');
-        });
-      }
     }
   }
 

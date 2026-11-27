@@ -11,7 +11,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="./css/styles.css?v=17" />
+  <link rel="stylesheet" href="./css/styles.css?v=18" />
 </head>
 <body>
   <div id="app" class="terminal-app">
@@ -576,16 +576,16 @@
 
         <div class="modal-body">
           <p class="text-secondary" style="font-size:11px; line-height:1.45;">
-            Mirror <strong>LONG</strong> crypto orders &amp; TP/SL exits directly to your free
+            Trade directly using your free
             <a href="https://docs.alpaca.markets/us/docs/getting-started" target="_blank" rel="noopener noreferrer" style="color:var(--accent-cyan);">Alpaca Paper Trading</a>
-            account (<code>paper-api.alpaca.markets</code>). Keys are stored locally in your browser only.
-            <br /><span style="color:var(--text-muted);">Note: Alpaca Crypto Spot is LONG-only; SHORT signals continue in local paper simulation.</span>
+            account balance &amp; API (<code>paper-api.alpaca.markets</code>). Keys are stored locally in your browser only.
+            <br /><span style="color:var(--text-muted);">Note: Alpaca Crypto Spot is 1x LONG-only; SHORT orders are rejected when Alpaca is active.</span>
           </p>
 
           <div class="form-group" style="display:flex; align-items:center; justify-content:space-between; background:var(--bg-elevated); padding:10px 12px; border:1px solid var(--border-subtle); border-radius:6px;">
             <div>
-              <div class="form-label" style="margin:0;">Enable Alpaca Paper Order Mirroring</div>
-              <div style="font-size:10px; color:var(--text-muted);">Routes manual &amp; Auto-Scalp LONG orders to paper-api.alpaca.markets</div>
+              <div class="form-label" style="margin:0;">Use Alpaca Paper Balance &amp; Execution API</div>
+              <div style="font-size:10px; color:var(--text-muted);">Syncs Capital Pool to Alpaca Equity and executes trades directly via Alpaca API</div>
             </div>
             <label class="switch" aria-label="Enable Alpaca Paper Trading">
               <input id="chk-alpaca-enabled" type="checkbox" />
@@ -661,6 +661,6 @@
     <div id="toast-container" class="toast-container" aria-live="polite"></div>
   </div>
 
-  <script type="module" src="./js/app.js?v=17"></script>
+  <script type="module" src="./js/app.js?v=18"></script>
 </body>
 </html>

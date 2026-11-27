@@ -23,7 +23,7 @@
         <div class="brand-identity">
           <div class="brand-mark" aria-hidden="true">S//S</div>
           <div>
-            <h1 class="brand-title">SWARM<span>//</span>SCALP <span class="timeframe-badge" id="brand-tf">15M</span></h1>
+            <h1 class="brand-title">SWARM<span>//</span>SCALP <span class="timeframe-badge">15M</span></h1>
             <span class="brand-subtitle">5-Agent Quant &amp; Hybrid LLM Terminal</span>
           </div>
         </div>
@@ -150,7 +150,7 @@
             <div class="pair-ticker-group">
               <div class="active-pair-title">
                 <span id="chart-pair-symbol" class="active-pair-symbol">BTCUSDT</span>
-                <span class="timeframe-badge" id="perp-tf">15M PERP</span>
+                <span class="timeframe-badge">15M PERP</span>
               </div>
               <span id="chart-pair-price" class="active-pair-price text-long">$94,500.00</span>
 
@@ -204,14 +204,8 @@
               <button id="btn-reset-zoom" class="ind-btn" title="Reset Chart Zoom &amp; Pan">
                 ⌖ Reset
               </button>
-              <div class="tf-switch" id="tf-switch" role="group" aria-label="Timeframe">
-                <button class="tf-btn" data-tf="1m">1m</button>
-                <button class="tf-btn" data-tf="3m">3m</button>
-                <button class="tf-btn" data-tf="5m">5m</button>
-                <button class="tf-btn active" data-tf="15m">15m</button>
-              </div>
-              <div class="candle-countdown-pill" title="Time remaining until current candle closes">
-                <span id="tf-close-label">15m Close:</span>
+              <div class="candle-countdown-pill" title="Time remaining until current 15-minute candle closes">
+                <span>15m Close:</span>
                 <strong id="candle-countdown" class="countdown-timer">14:32</strong>
               </div>
             </div>
@@ -610,6 +604,6 @@
     <div id="toast-container" class="toast-container" aria-live="polite"></div>
   </div>
 
-  <script type="module" src="./js/app.js?v=15"></script>
+  <script type="module" src="./js/app.js?v=16"></script>
 </body>
 </html>

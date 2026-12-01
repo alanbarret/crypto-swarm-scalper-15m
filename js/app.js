@@ -10,7 +10,7 @@ import { SUPPORTED_PAIRS, PAIR_METADATA, MarketFeed } from './market-feed.js?v=1
 import { SwarmEngine, PaperExecutionEngine } from './swarm-engine.js?v=12';
 import { CandlestickChart } from './chart-renderer.js?v=12';
 import { AlpacaPaperBroker } from './alpaca-broker.js?v=2';
-import { BybitTestBroker } from './bybit-broker.js?v=1';
+import { BybitTestBroker } from './bybit-broker.js?v=2';
 
 const BROKER_TYPE_KEY = 'SWARM_ACTIVE_BROKER_V1';
 

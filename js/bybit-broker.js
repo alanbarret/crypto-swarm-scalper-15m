@@ -254,6 +254,18 @@ export class BybitTestBroker {
     }
   }
 
+  async _getBybitLastPrice(symbol, fallbackPrice) {
+    try {
+      const res = await fetch(`${this.getBaseUrl()}/v5/market/tickers?category=linear&symbol=${symbol}`);
+      const json = await res.json();
+      const p = Number(json?.result?.list?.[0]?.lastPrice || 0);
+      if (p > 0) return p;
+    } catch {
+      // Fallback to provided price
+    }
+    return Number(fallbackPrice || 0);
+  }
+
   async submitOrder({ symbol, side, notionalUsd, currentPrice, leverage = 5, tpPrice = null, slPrice = null, clientOrderId }) {
     if (!this.isEnabled()) {
       throw new Error('Bybit Testnet is not enabled.');
@@ -263,8 +275,23 @@ export class BybitTestBroker {
     }
 
     await this.setLeverage(symbol, leverage);
-    const filter = await this._ensureQtyFilter(symbol);
-    const qtyStr = this._formatQty(Number(notionalUsd) / Number(currentPrice), filter);
+    const [filter, bybitPrice] = await Promise.all([
+      this._ensureQtyFilter(symbol),
+      this._getBybitLastPrice(symbol, currentPrice)
+    ]);
+    const qtyStr = this._formatQty(Number(notionalUsd) / bybitPrice, filter);
+
+    const refPrice = Number(currentPrice);
+    const tpPct = tpPrice && refPrice > 0 ? Math.max(0.002, Math.abs(Number(tpPrice) - refPrice) / refPrice) : 0.008;
+    const slPct = slPrice && refPrice > 0 ? Math.max(0.002, Math.abs(Number(slPrice) - refPrice) / refPrice) : 0.0045;
+    const priceDecimals = bybitPrice >= 1000 ? 2 : bybitPrice >= 10 ? 3 : bybitPrice >= 1 ? 4 : 5;
+
+    const adjTp = side === 'SHORT'
+      ? (bybitPrice * (1 - tpPct)).toFixed(priceDecimals)
+      : (bybitPrice * (1 + tpPct)).toFixed(priceDecimals);
+    const adjSl = side === 'SHORT'
+      ? (bybitPrice * (1 + slPct)).toFixed(priceDecimals)
+      : (bybitPrice * (1 - slPct)).toFixed(priceDecimals);
 
     const payload = {
       category: 'linear',
@@ -272,11 +299,11 @@ export class BybitTestBroker {
       side: side === 'SHORT' ? 'Sell' : 'Buy',
       orderType: 'Market',
       qty: qtyStr,
+      takeProfit: adjTp,
+      stopLoss: adjSl,
       tpslMode: 'Full',
       orderLinkId: String(clientOrderId || `byb_${Date.now()}`).slice(0, 36)
     };
-    if (tpPrice && Number(tpPrice) > 0) payload.takeProfit = String(tpPrice);
-    if (slPrice && Number(slPrice) > 0) payload.stopLoss = String(slPrice);
 
     const res = await this._request('POST', '/v5/order/create', payload);
     return {
@@ -286,7 +313,7 @@ export class BybitTestBroker {
       side,
       qty: Number(qtyStr),
       notional: Number(notionalUsd),
-      filledAvgPrice: Number(currentPrice),
+      filledAvgPrice: bybitPrice,
       status: 'Submitted'
     };
   }

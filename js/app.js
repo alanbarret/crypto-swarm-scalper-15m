@@ -6,7 +6,7 @@
  * and CandlestickChart (High-DPI 15m chart with draggable TP/SL overlays).
  */
 
-import { SUPPORTED_PAIRS, PAIR_METADATA, MarketFeed } from './market-feed.js?v=12';
+import { SUPPORTED_PAIRS, PAIR_METADATA, MarketFeed } from './market-feed.js?v=24';
 import { SwarmEngine, PaperExecutionEngine } from './swarm-engine.js?v=12';
 import { CandlestickChart } from './chart-renderer.js?v=12';
 import { AlpacaPaperBroker } from './alpaca-broker.js?v=2';
@@ -52,9 +52,13 @@ class SwarmScalperApp {
       onTpSlDrag: (dragPayload) => this.handleChartTpSlDrag(dragPayload)
     });
 
-    // Initialize 15m Market Feed
+    // Initialize 15m Market Feed (Bybit Demo/Testnet when Bybit is active, else Binance)
+    const initialSource = this.activeBrokerType === 'BYBIT' && this.bybitBroker.isEnabled()
+      ? (this.bybitBroker.config.env === 'TESTNET' ? 'BYBIT_TESTNET' : 'BYBIT_DEMO')
+      : 'BINANCE';
     this.marketFeed = new MarketFeed({
       pairs: SUPPORTED_PAIRS,
+      preferredSource: initialSource,
       onTick: (allAnalyses, mode) => this.handleMarketTick(allAnalyses, mode),
       onCandleClose: (symbol, candle, analysis) => this.handle15mCandleClose(symbol, candle, analysis),
       onModeChange: (mode, detail) => this.updateFeedBadge(mode, detail)
@@ -569,6 +573,7 @@ class SwarmScalperApp {
         this._saveActiveBrokerType('ALPACA');
         const ok = await this.handleTestBrokerConnection();
         if (!ok) return;
+        await this.marketFeed.setPreferredSource('BINANCE');
         await this.syncFromActiveBroker(false);
       } else if (target === 'BYBIT') {
         const env = document.getElementById('select-bybit-env')?.value || 'TESTNET';
@@ -579,11 +584,13 @@ class SwarmScalperApp {
         this._saveActiveBrokerType('BYBIT');
         const ok = await this.handleTestBrokerConnection();
         if (!ok) return;
+        await this.marketFeed.setPreferredSource(env === 'TESTNET' ? 'BYBIT_TESTNET' : 'BYBIT_DEMO');
         await this.syncFromActiveBroker(false);
       } else {
         this.alpacaBroker.saveConfig({ ...this.alpacaBroker.config, enabled: false });
         this.bybitBroker.saveConfig({ ...this.bybitBroker.config, enabled: false });
         this._saveActiveBrokerType('NONE');
+        await this.marketFeed.setPreferredSource('BINANCE');
       }
 
       this.updateBrokerBadge();
@@ -790,7 +797,11 @@ class SwarmScalperApp {
 
     if (isLive) {
       badge.className = 'feed-status-badge live';
-      text.textContent = 'LIVE BINANCE 15M';
+      text.textContent = detail && detail.includes('Bybit Testnet')
+        ? 'LIVE BYBIT TEST 15M'
+        : detail && detail.includes('Bybit')
+          ? 'LIVE BYBIT DEMO 15M'
+          : 'LIVE BINANCE 15M';
       if (cleanup && cleanup.cleanedCount > 0) {
         this.showToast(
           `Cleaned up ${cleanup.removedOpen} simulated position(s) & ${cleanup.removedHist} simulated history record(s) for Live 15m mode`,

@@ -45,9 +45,12 @@ async function main() {
     process.exit(1);
   }
 
-  // 1. Fetch live 15m candles from Binance Vision REST
-  const feed = new MarketFeed({ pairs: SUPPORTED_PAIRS });
-  const liveOk = await feed.tryConnectLiveBinance();
+  // 1. Fetch live 15m candles (Bybit Demo/Testnet when BROKER=BYBIT, else Binance Vision)
+  const preferredSource = isBybit
+    ? (CFG.bybitEnv === 'TESTNET' ? 'BYBIT_TESTNET' : 'BYBIT_DEMO')
+    : 'BINANCE';
+  const feed = new MarketFeed({ pairs: SUPPORTED_PAIRS, preferredSource });
+  const liveOk = await feed._connectPreferredLive();
   feed._closeWebSocket();
 
   if (!liveOk || feed.connectionMode !== 'LIVE_BINANCE') {

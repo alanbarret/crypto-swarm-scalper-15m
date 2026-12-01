@@ -520,6 +520,7 @@ export class MarketFeed {
     this.onTick = options.onTick || null;
     this.onCandleClose = options.onCandleClose || null;
     this.onModeChange = options.onModeChange || null;
+    this.preferredSource = options.preferredSource || 'BINANCE'; // 'BINANCE' | 'BYBIT_DEMO' | 'BYBIT_TESTNET'
 
     /** @type {'LIVE_BINANCE' | 'SIMULATED_FEED'} */
     this.connectionMode = 'SIMULATED_FEED';
@@ -641,6 +642,27 @@ export class MarketFeed {
    * Starts the data feed: attempts live Binance 15m fetch + WebSocket first,
    * and only falls back to the GBM/Fractal Simulator if blocked or offline.
    */
+  async setPreferredSource(source = 'BINANCE') {
+    const normalized = source || 'BINANCE';
+    if (this.preferredSource === normalized && this.connectionMode === 'LIVE_BINANCE') return true;
+    this.preferredSource = normalized;
+    if (this.forceSimulated) return false;
+    this._closeWebSocket();
+    const ok = await this._connectPreferredLive();
+    if (!ok) {
+      this._setMode('SIMULATED_FEED', 'CORS/Offline Fallback -> Live GBM/Fractal 15m Simulator');
+    }
+    return ok;
+  }
+
+  async _connectPreferredLive() {
+    if (this.preferredSource === 'BYBIT_DEMO' || this.preferredSource === 'BYBIT_TESTNET') {
+      const bybitOk = await this.tryConnectLiveBybit(this.preferredSource);
+      if (bybitOk) return true;
+    }
+    return this.tryConnectLiveBinance();
+  }
+
   async start() {
     if (this.forceSimulated) {
       this._setMode('SIMULATED_FEED', 'Deterministic + Live GBM/Fractal 15m Simulator Active');
@@ -648,7 +670,7 @@ export class MarketFeed {
       return;
     }
 
-    const liveSuccess = await this.tryConnectLiveBinance();
+    const liveSuccess = await this._connectPreferredLive();
     if (!liveSuccess) {
       this._setMode('SIMULATED_FEED', 'CORS/Offline Fallback -> Live GBM/Fractal 15m Simulator');
     }
@@ -657,6 +679,160 @@ export class MarketFeed {
 
   async init() {
     return this.start();
+  }
+
+  /**
+   * Attempts to fetch 15m linear perpetual klines from Bybit (Demo/Testnet/Mainnet) and connect Bybit V5 WebSocket
+   */
+  async tryConnectLiveBybit(source = 'BYBIT_DEMO') {
+    const endpoints = source === 'BYBIT_TESTNET'
+      ? ['https://api-testnet.bybit.com', 'https://api.bybit.com']
+      : ['https://api-demo.bybit.com', 'https://api.bybit.com'];
+
+    for (const baseUrl of endpoints) {
+      try {
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => controller.abort(), 3800);
+
+        const testRes = await fetch(
+          `${baseUrl}/v5/market/kline?category=linear&symbol=BTCUSDT&interval=15&limit=120`,
+          { signal: controller.signal }
+        );
+        clearTimeout(timeoutId);
+
+        if (!testRes.ok) continue;
+        const btcJson = await testRes.json();
+        const btcList = btcJson?.result?.list;
+        if (btcJson?.retCode !== 0 || !Array.isArray(btcList) || btcList.length < 30) continue;
+
+        await Promise.all(
+          this.pairs.map(async (symbol) => {
+            if (symbol === 'BTCUSDT') {
+              this._ingestBybitKlines(symbol, btcList);
+              return;
+            }
+            const res = await fetch(`${baseUrl}/v5/market/kline?category=linear&symbol=${symbol}&interval=15&limit=120`);
+            if (res.ok) {
+              const raw = await res.json();
+              const list = raw?.result?.list;
+              if (raw?.retCode === 0 && Array.isArray(list) && list.length > 20) {
+                this._ingestBybitKlines(symbol, list);
+              }
+            }
+          })
+        );
+
+        this._recomputeAllAnalyses();
+        const label = source === 'BYBIT_TESTNET' ? 'Bybit Testnet' : 'Bybit Demo';
+        this._setMode('LIVE_BINANCE', `Connected to ${label} 15m Feed (${baseUrl.replace('https://', '')})`);
+        this._connectBybitWebSocket();
+        if (this.onTick) {
+          this.onTick(this.analysesByPair, this.connectionMode);
+        }
+        return true;
+      } catch {
+        // Continue to next endpoint or Binance fallback
+      }
+    }
+    return false;
+  }
+
+  _ingestBybitKlines(symbol, rawList) {
+    // Bybit returns newest-first; reverse to chronological order
+    const ordered = [...rawList].reverse();
+    const parsed = ordered.map((k, idx) => ({
+      time: Number(k[0]),
+      open: Number(k[1]),
+      high: Number(k[2]),
+      low: Number(k[3]),
+      close: Number(k[4]),
+      volume: Number(k[5]),
+      isClosed: idx < ordered.length - 1
+    }));
+    this.candlesByPair[symbol] = parsed;
+
+    const firstOpen = parsed[Math.max(0, parsed.length - 96)].open;
+    const lastClose = parsed[parsed.length - 1].close;
+    this.tickerStatsByPair[symbol] = {
+      change24h: firstOpen > 0 ? ((lastClose - firstOpen) / firstOpen) * 100 : 0,
+      high24h: Math.max(...parsed.slice(-96).map(c => c.high)),
+      low24h: Math.min(...parsed.slice(-96).map(c => c.low))
+    };
+  }
+
+  _connectBybitWebSocket(wsUrl = 'wss://stream.bybit.com/v5/public/linear') {
+    if (typeof WebSocket === 'undefined') return;
+    this._closeWebSocket();
+
+    try {
+      const ws = new WebSocket(wsUrl);
+      const args = this.pairs.map((s) => `kline.15.${s}`);
+
+      ws.onopen = () => {
+        ws.send(JSON.stringify({ op: 'subscribe', args }));
+      };
+
+      ws.onmessage = (event) => {
+        if (this.forceSimulated) return;
+        try {
+          const msg = JSON.parse(event.data);
+          if (!msg || !msg.topic || !msg.topic.startsWith('kline.15.') || !Array.isArray(msg.data)) return;
+          const symbol = msg.topic.replace('kline.15.', '');
+          const k = msg.data[0];
+          if (!k || !this.candlesByPair[symbol]) return;
+
+          const incomingCandle = {
+            time: Number(k.start),
+            open: Number(k.open),
+            high: Number(k.high),
+            low: Number(k.low),
+            close: Number(k.close),
+            volume: Number(k.volume),
+            isClosed: Boolean(k.confirm)
+          };
+
+          const candles = this.candlesByPair[symbol];
+          const lastIdx = candles.length - 1;
+          if (candles[lastIdx].time === incomingCandle.time) {
+            candles[lastIdx] = incomingCandle;
+          } else if (incomingCandle.time > candles[lastIdx].time) {
+            candles[lastIdx].isClosed = true;
+            candles.push(incomingCandle);
+            if (candles.length > 120) candles.shift();
+          }
+
+          const stats = this.tickerStatsByPair[symbol];
+          if (stats) {
+            const firstOpen = candles[Math.max(0, candles.length - 96)].open;
+            stats.change24h = firstOpen > 0 ? ((incomingCandle.close - firstOpen) / firstOpen) * 100 : 0;
+            stats.high24h = Math.max(stats.high24h, incomingCandle.high);
+            stats.low24h = Math.min(stats.low24h, incomingCandle.low);
+          }
+
+          this.analysesByPair[symbol] = this._computeAnalysisForPair(symbol);
+          if (incomingCandle.isClosed && this.onCandleClose) {
+            this.onCandleClose(symbol, incomingCandle, this.analysesByPair[symbol]);
+          }
+          if (this.onTick) {
+            this.onTick(this.analysesByPair, this.connectionMode);
+          }
+        } catch {
+          // Ignore malformed WS frame
+        }
+      };
+
+      ws.onerror = () => {
+        // Silent; fallback onclose handles reconnect
+      };
+
+      ws.onclose = () => {
+        // No-op if manually closed
+      };
+
+      this.ws = ws;
+    } catch {
+      // Non-fatal
+    }
   }
 
   /**
@@ -866,10 +1042,10 @@ export class MarketFeed {
       return this.connectionMode;
     } else {
       this.forceSimulated = false;
-      this._setMode('SIMULATED_FEED', 'Probing Binance Live 15m Endpoints...');
-      const ok = await this.tryConnectLiveBinance();
+      this._setMode('SIMULATED_FEED', 'Probing Live 15m Endpoints...');
+      const ok = await this._connectPreferredLive();
       if (!ok) {
-        this._setMode('SIMULATED_FEED', 'Binance Unreachable/CORS -> GBM/Fractal 15m Simulator Active');
+        this._setMode('SIMULATED_FEED', 'Live Feed Unreachable/CORS -> GBM/Fractal 15m Simulator Active');
       }
       return this.connectionMode;
     }

@@ -1654,7 +1654,7 @@ class SwarmScalperApp {
           <td data-label="Realized PnL (ROE%)" class="${pnlClass}" style="font-weight:700;">
             ${pnlSign}$${t.realizedPnl.toFixed(2)} USDT (${pnlSign}${t.realizedRoePct.toFixed(2)}%)
           </td>
-          <td data-label="Balance After">$${t.balanceAfter.toFixed(2)}</td>
+          <td data-label="Balance After">$${Number(t.balanceAfter ?? 0).toFixed(2)}</td>
         </tr>
       `;
     }).join('');
@@ -1767,7 +1767,8 @@ class SwarmScalperApp {
       this.executionEngine.syncWithAlpacaAccount(
         data.account,
         data.positions,
-        this.marketFeed?.analysesByPair || {}
+        this.marketFeed?.analysesByPair || {},
+        data.closedOrders || []
       );
       this.syncControlsFromEngineState();
       this.updateAlpacaBadge();

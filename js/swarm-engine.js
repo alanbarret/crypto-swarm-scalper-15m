@@ -965,7 +965,7 @@ export class PaperExecutionEngine {
   /**
    * Synchronizes PaperExecutionEngine wallet & activePositions with real Alpaca Paper account
    */
-  syncWithAlpacaAccount(accountInfo, alpacaPositions = [], analysesByPair = {}) {
+  syncWithAlpacaAccount(accountInfo, alpacaPositions = [], analysesByPair = {}, closedOrders = []) {
     if (!accountInfo) return;
     const equity = roundToDecimals(Number(accountInfo.equity || accountInfo.cash || 0), 2);
     const buyingPower = roundToDecimals(Number(accountInfo.buyingPower || accountInfo.cash || 0), 2);
@@ -1051,6 +1051,75 @@ export class PaperExecutionEngine {
     });
 
     this.state.activePositions = reconciled;
+
+    // Reconcile closed Alpaca buy/sell order pairs into tradeHistory (for GitHub Actions / external closes)
+    if (Array.isArray(closedOrders) && closedOrders.length > 0) {
+      const filled = closedOrders
+        .filter((o) => o && o.status === 'filled' && Number(o.filled_qty) > 0 && Number(o.filled_avg_price) > 0)
+        .sort((a, b) => Date.parse(a.filled_at || a.updated_at || 0) - Date.parse(b.filled_at || b.updated_at || 0));
+
+      const openLots = new Map();
+      const lev = this.state.leverage || 5;
+      const existingIds = new Set(this.state.tradeHistory.map((t) => t.id));
+
+      for (const ord of filled) {
+        const sym = this.alpacaBroker ? this.alpacaBroker.fromAlpacaSymbol(ord.symbol) : ord.symbol;
+        const price = Number(ord.filled_avg_price);
+        const qty = Number(ord.filled_qty);
+        const ts = Date.parse(ord.filled_at || ord.updated_at || Date.now());
+
+        if (ord.side === 'buy') {
+          openLots.set(sym, {
+            openTime: ts,
+            entryPrice: price,
+            qty,
+            clientOrderId: ord.client_order_id || ''
+          });
+        } else if (ord.side === 'sell' && openLots.has(sym)) {
+          const buy = openLots.get(sym);
+          openLots.delete(sym);
+          const histId = `alp_hist_${ord.id}`;
+          const alreadyTracked = existingIds.has(histId) || this.state.tradeHistory.some(
+            (t) => t.symbol === sym && Math.abs((t.closeTime || 0) - ts) < 60000
+          );
+          if (!alreadyTracked) {
+            const tradeQty = Math.min(qty, buy.qty);
+            const notional = roundToDecimals(buy.entryPrice * tradeQty, 2);
+            const margin = roundToDecimals(Math.max(1, notional / lev), 2);
+            const pnl = roundToDecimals((price - buy.entryPrice) * tradeQty, 2);
+            const roe = margin > 0 ? roundToDecimals((pnl / margin) * 100, 2) : 0;
+            this.state.tradeHistory.push({
+              id: histId,
+              symbol: sym,
+              side: 'LONG',
+              source: buy.clientOrderId.startsWith('gha_') ? 'GHA_BOT' : 'ALPACA_SYNC',
+              feedMode: 'LIVE_BINANCE',
+              openTime: buy.openTime,
+              closeTime: ts,
+              durationSec: Math.max(1, Math.round((ts - buy.openTime) / 1000)),
+              entryPrice: buy.entryPrice,
+              exitPrice: price,
+              tpPrice: price,
+              slPrice: buy.entryPrice,
+              marginUsdt: margin,
+              leverage: lev,
+              notionalUsdt: notional,
+              realizedPnl: pnl,
+              realizedRoePct: roe,
+              reason: 'ALPACA_FILL',
+              alpacaMirrored: true,
+              balanceAfter: equity
+            });
+            existingIds.add(histId);
+          }
+        }
+      }
+
+      this.state.tradeHistory.sort((a, b) => (b.closeTime || 0) - (a.closeTime || 0));
+      if (this.state.tradeHistory.length > 100) {
+        this.state.tradeHistory = this.state.tradeHistory.slice(0, 100);
+      }
+    }
 
     // Wallet balance = equity minus margin currently allocated
     const usedMargin = reconciled.reduce((s, p) => s + (p.marginUsdt || 0), 0);

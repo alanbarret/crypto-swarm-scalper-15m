@@ -169,9 +169,10 @@ export class AlpacaPaperBroker {
    */
   async syncAccountAndPositions() {
     if (!this.isEnabled()) return null;
-    const [account, positions] = await Promise.all([
+    const [account, positions, closedOrders] = await Promise.all([
       this._request('/v2/account', { method: 'GET' }),
-      this._request('/v2/positions', { method: 'GET' })
+      this._request('/v2/positions', { method: 'GET' }),
+      this._request('/v2/orders?status=closed&limit=50', { method: 'GET' }).catch(() => [])
     ]);
     this.account = account;
     this.positions = Array.isArray(positions) ? positions : [];
@@ -184,7 +185,8 @@ export class AlpacaPaperBroker {
         buyingPower: Number(account.buying_power || 0),
         cryptoStatus: account.crypto_status || 'ACTIVE'
       },
-      positions: this.positions
+      positions: this.positions,
+      closedOrders: Array.isArray(closedOrders) ? closedOrders : []
     };
   }
 

@@ -1,10 +1,18 @@
-name: 24/7 Crypto Swarm Scalper (Alpaca Paper)
+name: 24/7 Crypto Swarm Scalper (Alpaca / Bybit Testnet)
 
 on:
   schedule:
     # Runs every 5 minutes 24/7 to monitor TP/SL and scan 15m setups
     - cron: '*/5 * * * *'
   workflow_dispatch:
+    inputs:
+      broker:
+        description: 'Execution Broker (ALPACA or BYBIT)'
+        required: false
+        type: choice
+        options:
+          - ALPACA
+          - BYBIT
 
 permissions:
   contents: read
@@ -24,8 +32,12 @@ jobs:
 
       - name: Run 15m Swarm Scalper Worker
         env:
+          BROKER: ${{ github.event.inputs.broker || vars.ACTIVE_BROKER || 'ALPACA' }}
           ALPACA_API_KEY: ${{ secrets.ALPACA_API_KEY }}
           ALPACA_API_SECRET: ${{ secrets.ALPACA_API_SECRET }}
+          BYBIT_ENV: ${{ vars.BYBIT_ENV || 'TESTNET' }}
+          BYBIT_API_KEY: ${{ secrets.BYBIT_API_KEY }}
+          BYBIT_API_SECRET: ${{ secrets.BYBIT_API_SECRET }}
           MARGIN_PCT: '0.25'
           LEVERAGE: '5'
           SL_ATR_MULT: '1.4'

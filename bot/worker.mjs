@@ -1,16 +1,22 @@
 /**
  * @fileoverview Headless 24/7 Quantitative Crypto Scalper Worker (GitHub Actions / VPS)
- * Reuses MarketFeed (Binance Vision 15m REST), SwarmEngine (5-agent consensus),
- * and AlpacaPaperBroker (https://paper-api.alpaca.markets).
+ * Supports switching between:
+ *  - BROKER=ALPACA (paper-api.alpaca.markets, Spot LONG-only)
+ *  - BROKER=BYBIT  (api-testnet.bybit.com / api-demo.bybit.com, Linear Perps LONG & SHORT + Leverage)
  */
 
 import { SUPPORTED_PAIRS, MarketFeed } from '../js/market-feed.js';
 import { SwarmEngine } from '../js/swarm-engine.js';
 import { AlpacaPaperBroker } from '../js/alpaca-broker.js';
+import { BybitTestBroker } from '../js/bybit-broker.js';
 
 const CFG = {
-  apiKey: (process.env.ALPACA_API_KEY || '').trim(),
-  apiSecret: (process.env.ALPACA_API_SECRET || '').trim(),
+  broker: (process.env.BROKER || 'ALPACA').toUpperCase(),
+  alpacaKey: (process.env.ALPACA_API_KEY || '').trim(),
+  alpacaSecret: (process.env.ALPACA_API_SECRET || '').trim(),
+  bybitEnv: (process.env.BYBIT_ENV || 'TESTNET').toUpperCase(),
+  bybitKey: (process.env.BYBIT_API_KEY || '').trim(),
+  bybitSecret: (process.env.BYBIT_API_SECRET || '').trim(),
   dryRun: process.env.DRY_RUN === 'true',
   marginPct: Number(process.env.MARGIN_PCT || 0.25),
   marginUsdtFixed: process.env.MARGIN_USDT ? Number(process.env.MARGIN_USDT) : null,
@@ -23,16 +29,23 @@ const CFG = {
 
 async function main() {
   const startedAt = new Date().toISOString();
-  console.log(`\n=== SWARM//SCALP 15M Headless Worker @ ${startedAt} ===`);
+  console.log(`\n=== SWARM//SCALP 15M Headless Worker [${CFG.broker}] @ ${startedAt} ===`);
 
-  const hasKeys = Boolean(CFG.apiKey && CFG.apiSecret);
+  const isBybit = CFG.broker === 'BYBIT';
+  const hasKeys = isBybit
+    ? Boolean(CFG.bybitKey && CFG.bybitSecret)
+    : Boolean(CFG.alpacaKey && CFG.alpacaSecret);
+
   if (!hasKeys && !CFG.dryRun) {
-    console.error('Missing ALPACA_API_KEY or ALPACA_API_SECRET environment variables.');
-    console.error('Add them in GitHub Repo -> Settings -> Secrets and variables -> Actions.');
+    console.error(
+      isBybit
+        ? 'Missing BYBIT_API_KEY or BYBIT_API_SECRET environment variables.'
+        : 'Missing ALPACA_API_KEY or ALPACA_API_SECRET environment variables.'
+    );
     process.exit(1);
   }
 
-  // 1. Fetch live 15m candles from Binance Vision REST (no WebSocket daemon needed)
+  // 1. Fetch live 15m candles from Binance Vision REST
   const feed = new MarketFeed({ pairs: SUPPORTED_PAIRS });
   const liveOk = await feed.tryConnectLiveBinance();
   feed._closeWebSocket();
@@ -64,13 +77,17 @@ async function main() {
   }
 
   if (CFG.dryRun) {
-    console.log('\n[DRY_RUN=true] Skipping Alpaca API calls. Done.');
+    console.log('\n[DRY_RUN=true] Skipping broker API calls. Done.');
     process.exit(0);
   }
 
-  // 3. Connect to Alpaca Paper Trading API
-  const broker = new AlpacaPaperBroker();
-  broker.saveConfig({ enabled: true, apiKey: CFG.apiKey, apiSecret: CFG.apiSecret });
+  // 3. Connect to selected broker (ALPACA or BYBIT)
+  const broker = isBybit ? new BybitTestBroker() : new AlpacaPaperBroker();
+  if (isBybit) {
+    broker.saveConfig({ enabled: true, env: CFG.bybitEnv, apiKey: CFG.bybitKey, apiSecret: CFG.bybitSecret });
+  } else {
+    broker.saveConfig({ enabled: true, apiKey: CFG.alpacaKey, apiSecret: CFG.alpacaSecret });
+  }
 
   const acctTest = await broker.testConnection();
   const synced = await broker.syncAccountAndPositions();
@@ -79,90 +96,104 @@ async function main() {
   const openPositions = synced.positions || [];
 
   console.log(
-    `\nAlpaca Paper Account ${acctTest.accountNumber} (${acctTest.status}) | Equity: $${equity.toFixed(2)} | Buying Power: $${buyingPower.toFixed(2)} | Open Positions: ${openPositions.length}`
+    `\n${CFG.broker} Account (${acctTest.accountNumber || acctTest.env || 'ACTIVE'}) | Equity: $${equity.toFixed(2)} | Available: $${buyingPower.toFixed(2)} | Open Positions: ${openPositions.length}`
   );
 
-  // 4. Check TP / SL / Trailing Stop on open Alpaca positions
-  const openBinanceSymbols = new Set();
-  for (const ap of openPositions) {
-    const sym = broker.fromAlpacaSymbol(ap.symbol);
-    openBinanceSymbols.add(sym);
+  // 4. Check TP / SL / Trailing Stop on open positions
+  const openSymbols = new Set();
+  for (const pos of openPositions) {
+    const sym = isBybit ? pos.symbol : broker.fromAlpacaSymbol(pos.symbol);
+    const side = isBybit ? pos.side : 'LONG';
+    openSymbols.add(sym);
 
-    const entryPrice = Number(ap.avg_entry_price || 0);
+    const entryPrice = Number(pos.avg_entry_price || 0);
     const analysis = feed.analysesByPair[sym];
-    const currentPrice = analysis?.price || Number(ap.current_price || entryPrice);
+    const currentPrice = analysis?.price || Number(pos.current_price || entryPrice);
     const atr = analysis?.atr || entryPrice * 0.005;
 
     const tpDist = atr * CFG.tpAtrMult;
     const slDist = atr * CFG.slAtrMult;
-    const tpPrice = entryPrice + tpDist;
-    let slPrice = entryPrice - slDist;
+    const tpPrice = pos.tpPrice || (side === 'LONG' ? entryPrice + tpDist : entryPrice - tpDist);
+    let slPrice = pos.slPrice || (side === 'LONG' ? entryPrice - slDist : entryPrice + slDist);
 
-    // Breakeven+ trailing protection once price reaches 75% of TP distance
-    if (currentPrice >= entryPrice + tpDist * 0.75) {
+    if (side === 'LONG' && currentPrice >= entryPrice + tpDist * 0.75) {
       slPrice = Math.max(slPrice, entryPrice * 1.001);
+    } else if (side === 'SHORT' && currentPrice <= entryPrice - tpDist * 0.75) {
+      slPrice = Math.min(slPrice, entryPrice * 0.999);
     }
 
-    const pnl = Number(ap.unrealized_pl || 0);
+    const pnl = Number(pos.unrealized_pl || 0);
     console.log(
-      `Open ${sym}: Entry $${entryPrice} | Now $${currentPrice} | TP $${tpPrice.toFixed(4)} | SL $${slPrice.toFixed(4)} | uPnL $${pnl.toFixed(2)}`
+      `Open ${side} ${sym}: Entry $${entryPrice} | Now $${currentPrice} | TP $${Number(tpPrice).toFixed(4)} | SL $${Number(slPrice).toFixed(4)} | uPnL $${pnl.toFixed(2)}`
     );
 
     let closeReason = null;
-    if (currentPrice >= tpPrice) closeReason = 'TP_HIT';
-    else if (currentPrice <= slPrice) closeReason = 'SL_HIT';
+    if (side === 'LONG') {
+      if (currentPrice >= tpPrice) closeReason = 'TP_HIT';
+      else if (currentPrice <= slPrice) closeReason = 'SL_HIT';
+    } else {
+      if (currentPrice <= tpPrice) closeReason = 'TP_HIT';
+      else if (currentPrice >= slPrice) closeReason = 'SL_HIT';
+    }
 
     if (closeReason) {
-      console.log(`-> Closing ${sym} on Alpaca (${closeReason})...`);
-      const closed = await broker.closePosition({ symbol: sym });
+      console.log(`-> Closing ${side} ${sym} on ${CFG.broker} (${closeReason})...`);
+      const closed = await broker.closePosition({ symbol: sym, side, qty: pos.qty });
       console.log(`   Closed ${closed.symbol} (order ${closed.orderId || 'ok'})`);
-      openBinanceSymbols.delete(sym);
+      openSymbols.delete(sym);
     }
   }
 
-  // 5. Open highest-conviction LONG signal if slots & buying power allow
-  const activeCount = openBinanceSymbols.size;
-  if (activeCount >= CFG.maxConcurrentPositions) {
-    console.log(`\nMax concurrent positions reached (${activeCount}/${CFG.maxConcurrentPositions}). No new entries.`);
+  // 5. Open highest-conviction setup if slots & buying power allow
+  if (openSymbols.size >= CFG.maxConcurrentPositions) {
+    console.log(`\nMax concurrent positions reached (${openSymbols.size}/${CFG.maxConcurrentPositions}). No new entries.`);
     process.exit(0);
   }
 
   const candidates = Object.values(reports)
     .filter((r) => {
       if (!r || r.riskPlan?.veto) return false;
-      if (r.action !== 'LONG') return false; // Alpaca Crypto Spot is LONG-only
+      if (isBybit) {
+        if (r.action !== 'LONG' && r.action !== 'SHORT') return false;
+      } else {
+        if (r.action !== 'LONG') return false;
+        if (!broker.isPairTradable(r.symbol)) return false;
+      }
       if (r.confidence < CFG.confidenceThreshold) return false;
       if (!r.agentsAligned) return false;
-      if (!broker.isPairTradable(r.symbol)) return false;
-      return !openBinanceSymbols.has(r.symbol);
+      return !openSymbols.has(r.symbol);
     })
     .sort((a, b) => (b.confidence * 0.65 + b.opportunityScore * 0.35) - (a.confidence * 0.65 + a.opportunityScore * 0.35));
 
   if (candidates.length === 0) {
-    console.log('\nNo qualifying 15m LONG setups above threshold right now.');
+    console.log(`\nNo qualifying 15m ${isBybit ? 'LONG/SHORT' : 'LONG'} setups above threshold right now.`);
     process.exit(0);
   }
 
   const best = candidates[0];
   const baseMargin = CFG.marginUsdtFixed !== null ? CFG.marginUsdtFixed : equity * CFG.marginPct;
-  const notionalUsd = Math.min(buyingPower * 0.95, Math.max(10, baseMargin) * CFG.leverage);
+  const notionalUsd = Math.min(buyingPower * 0.95 * (isBybit ? CFG.leverage : 1), Math.max(10, baseMargin) * CFG.leverage);
 
   if (notionalUsd < 10) {
-    console.log(`\nInsufficient buying power ($${buyingPower.toFixed(2)}) for new entry.`);
+    console.log(`\nInsufficient available balance ($${buyingPower.toFixed(2)}) for new entry.`);
     process.exit(0);
   }
 
   console.log(
-    `\n-> Opening LONG ${best.symbol} on Alpaca Paper | Conf ${best.confidence}% | Notional $${notionalUsd.toFixed(2)} (${CFG.leverage}x)...`
+    `\n-> Opening ${best.action} ${best.symbol} on ${CFG.broker} | Conf ${best.confidence}% | Notional $${notionalUsd.toFixed(2)} (${CFG.leverage}x)...`
   );
   const order = await broker.submitOrder({
     symbol: best.symbol,
-    side: 'LONG',
+    side: best.action,
     notionalUsd,
+    currentPrice: best.price,
+    leverage: CFG.leverage,
+    tpPrice: best.riskPlan.tpPrice,
+    slPrice: best.riskPlan.slPrice,
     clientOrderId: `gha_${best.symbol}_${Date.now()}`
   });
   console.log(
-    `   Filled/Submitted ${order.symbol} | Order ID: ${order.orderId} | Status: ${order.status} | Avg Price: $${order.filledAvgPrice || best.price}`
+    `   Submitted ${order.symbol} | Order ID: ${order.orderId} | Status: ${order.status} | Price: $${order.filledAvgPrice || best.price}`
   );
   process.exit(0);
 }

@@ -11,7 +11,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="./css/styles.css?v=21" />
+  <link rel="stylesheet" href="./css/styles.css?v=22" />
 </head>
 <body>
   <div id="app" class="terminal-app">
@@ -88,8 +88,8 @@
           <span>⚡ Scan Swarm</span>
         </button>
 
-        <button id="btn-alpaca-config" class="cmd-btn alpaca-btn" title="Connect Alpaca Markets Paper Trading (paper-api.alpaca.markets)">
-          <span id="alpaca-status-label">🦙 Alpaca Paper</span>
+        <button id="btn-broker-config" class="cmd-btn alpaca-btn" title="Switch Execution Broker: Local Sim / Alpaca Paper / Bybit Testnet">
+          <span id="broker-status-label">🔌 Broker: Local</span>
         </button>
 
         <button id="btn-llm-config" class="cmd-btn llm-btn" title="Configure Hybrid LLM API Reasoning (Gemini / OpenAI / Anthropic) or Pure Quant Mode">
@@ -563,54 +563,85 @@
     </div>
 
     <!-- ====================================================================
-         3B. ALPACA MARKETS PAPER TRADING SETUP MODAL
+         3B. BROKER CONNECTION & SWITCHER MODAL (LOCAL / ALPACA / BYBIT TESTNET)
          ==================================================================== -->
-    <div id="alpaca-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="alpaca-modal-title">
+    <div id="broker-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="broker-modal-title">
       <div class="modal-dialog">
         <div class="modal-header">
-          <div id="alpaca-modal-title" class="modal-title">
-            <span>🦙 Alpaca Markets Paper Trading</span>
+          <div id="broker-modal-title" class="modal-title">
+            <span>🔌 Execution Broker Switcher</span>
           </div>
-          <button id="btn-close-alpaca-modal" class="modal-close-btn" aria-label="Close Modal">✕</button>
+          <button id="btn-close-broker-modal" class="modal-close-btn" aria-label="Close Modal">✕</button>
         </div>
 
         <div class="modal-body">
           <p class="text-secondary" style="font-size:11px; line-height:1.45;">
-            Trade directly using your free
-            <a href="https://docs.alpaca.markets/us/docs/getting-started" target="_blank" rel="noopener noreferrer" style="color:var(--accent-cyan);">Alpaca Paper Trading</a>
-            account balance &amp; API (<code>paper-api.alpaca.markets</code>). Keys are stored locally in your browser only.
-            <br /><span style="color:var(--text-muted);">Note: Alpaca Crypto Spot is 1x LONG-only; SHORT orders are rejected when Alpaca is active.</span>
+            Choose where orders &amp; balances execute. API keys are stored locally in your browser only.
           </p>
 
-          <div class="form-group" style="display:flex; align-items:center; justify-content:space-between; background:var(--bg-elevated); padding:10px 12px; border:1px solid var(--border-subtle); border-radius:6px;">
-            <div>
-              <div class="form-label" style="margin:0;">Use Alpaca Paper Balance &amp; Execution API</div>
-              <div style="font-size:10px; color:var(--text-muted);">Syncs Capital Pool to Alpaca Equity and executes trades directly via Alpaca API</div>
+          <div class="provider-grid" id="broker-provider-grid" style="grid-template-columns: repeat(3, 1fr);">
+            <div class="provider-option active" data-broker="NONE">
+              <span class="provider-name">💻 Local Sim</span>
+              <span class="provider-desc">$100 Pool • LONG &amp; SHORT</span>
             </div>
-            <label class="switch" aria-label="Enable Alpaca Paper Trading">
-              <input id="chk-alpaca-enabled" type="checkbox" />
-              <span class="switch-slider"></span>
-            </label>
+            <div class="provider-option" data-broker="ALPACA">
+              <span class="provider-name">🦙 Alpaca Paper</span>
+              <span class="provider-desc">Spot LONG-only • USD Paper</span>
+            </div>
+            <div class="provider-option" data-broker="BYBIT">
+              <span class="provider-name">⚡ Bybit Testnet</span>
+              <span class="provider-desc">LONG &amp; SHORT • Perps + Lev</span>
+            </div>
           </div>
 
-          <div class="form-group">
-            <label class="form-label" for="input-alpaca-key">APCA-API-KEY-ID (Paper Key)</label>
-            <input id="input-alpaca-key" type="text" class="form-input" placeholder="e.g. PK..." autocomplete="off" />
+          <div id="broker-panel-NONE" class="form-group" style="background:var(--bg-elevated); padding:10px 12px; border:1px solid var(--border-subtle); border-radius:6px; font-size:11px; color:var(--text-secondary);">
+            Runs in-browser paper simulation using your editable Capital Pool, custom leverage, and ATR TP/SL.
           </div>
 
-          <div class="form-group">
-            <label class="form-label" for="input-alpaca-secret">APCA-API-SECRET-KEY (Paper Secret)</label>
-            <input id="input-alpaca-secret" type="password" class="form-input" placeholder="Paste your Alpaca Paper Secret Key..." autocomplete="off" />
+          <div id="broker-panel-ALPACA" class="hidden">
+            <p class="text-secondary" style="font-size:11px; line-height:1.45; margin-bottom:8px;">
+              Connects directly to <a href="https://docs.alpaca.markets/us/docs/getting-started" target="_blank" rel="noopener noreferrer" style="color:var(--accent-cyan);">Alpaca Paper</a> (<code>paper-api.alpaca.markets</code>). Note: Alpaca Crypto Spot is <strong>LONG-only</strong>.
+            </p>
+            <div class="form-group">
+              <label class="form-label" for="input-alpaca-key">APCA-API-KEY-ID (Paper Key)</label>
+              <input id="input-alpaca-key" type="text" class="form-input" placeholder="e.g. PK..." autocomplete="off" />
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="input-alpaca-secret">APCA-API-SECRET-KEY (Paper Secret)</label>
+              <input id="input-alpaca-secret" type="password" class="form-input" placeholder="Paste your Alpaca Paper Secret Key..." autocomplete="off" />
+            </div>
           </div>
 
-          <div id="alpaca-status-box" class="alpaca-status-box hidden">
-            <div id="alpaca-status-details" style="font-size:11px; line-height:1.5;"></div>
+          <div id="broker-panel-BYBIT" class="hidden">
+            <p class="text-secondary" style="font-size:11px; line-height:1.45; margin-bottom:8px;">
+              Trades USDT Linear Perpetuals (<strong>BOTH LONG &amp; SHORT + Leverage</strong>) on Bybit Testnet / Demo.
+              <br /><span style="color:var(--text-muted);">Tip: If your browser/region blocks Bybit CORS, use the 24/7 GitHub Actions Bot with <code>BROKER=BYBIT</code>.</span>
+            </p>
+            <div class="form-group">
+              <label class="form-label" for="select-bybit-env">Bybit Environment</label>
+              <select id="select-bybit-env" class="form-select">
+                <option value="TESTNET">Bybit Testnet (api-testnet.bybit.com)</option>
+                <option value="DEMO">Bybit Demo Trading (api-demo.bybit.com)</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="input-bybit-key">Bybit API Key</label>
+              <input id="input-bybit-key" type="text" class="form-input" placeholder="Paste your Bybit Testnet/Demo API Key..." autocomplete="off" />
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="input-bybit-secret">Bybit API Secret</label>
+              <input id="input-bybit-secret" type="password" class="form-input" placeholder="Paste your Bybit Testnet/Demo API Secret..." autocomplete="off" />
+            </div>
+          </div>
+
+          <div id="broker-status-box" class="alpaca-status-box hidden">
+            <div id="broker-status-details" style="font-size:11px; line-height:1.5;"></div>
           </div>
         </div>
 
         <div class="modal-footer">
-          <button id="btn-test-alpaca" type="button" class="cmd-btn">Test Connection</button>
-          <button id="btn-save-alpaca" type="button" class="cmd-btn primary">Save &amp; Connect</button>
+          <button id="btn-test-broker" type="button" class="cmd-btn">Test Connection</button>
+          <button id="btn-save-broker" type="button" class="cmd-btn primary">Save &amp; Switch Broker</button>
         </div>
       </div>
     </div>
@@ -661,6 +692,6 @@
     <div id="toast-container" class="toast-container" aria-live="polite"></div>
   </div>
 
-  <script type="module" src="./js/app.js?v=21"></script>
+  <script type="module" src="./js/app.js?v=22"></script>
 </body>
 </html>

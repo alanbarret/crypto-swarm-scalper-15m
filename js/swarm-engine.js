@@ -946,7 +946,7 @@ export class PaperExecutionEngine {
     this.swarmEngine = swarmEngine;
     this.onStateChange = options.onStateChange || null;
     this.onTradeEvent = options.onTradeEvent || null;
-    this.alpacaBroker = options.alpacaBroker || null;
+    this.getActiveBroker = options.getActiveBroker || (() => null);
     this.onBrokerOpenRequest = options.onBrokerOpenRequest || null;
     this.onBrokerCloseRequest = options.onBrokerCloseRequest || null;
     this._pendingBrokerCloses = new Set();
@@ -956,10 +956,155 @@ export class PaperExecutionEngine {
     this.loadState();
   }
 
-  setBrokerHooks({ alpacaBroker, onBrokerOpenRequest, onBrokerCloseRequest }) {
-    this.alpacaBroker = alpacaBroker || null;
+  setBrokerHooks({ getActiveBroker, alpacaBroker, onBrokerOpenRequest, onBrokerCloseRequest }) {
+    if (getActiveBroker) this.getActiveBroker = getActiveBroker;
+    else if (alpacaBroker) this.getActiveBroker = () => (alpacaBroker.isEnabled() ? { type: 'ALPACA', instance: alpacaBroker } : null);
     this.onBrokerOpenRequest = onBrokerOpenRequest || null;
     this.onBrokerCloseRequest = onBrokerCloseRequest || null;
+  }
+
+  syncWithBybitAccount(accountInfo, bybitPositions = [], analysesByPair = {}, closedPnlRecords = []) {
+    if (!accountInfo) return;
+    const equity = roundToDecimals(Number(accountInfo.equity || accountInfo.cash || 0), 2);
+    const bySym = new Map();
+    (bybitPositions || []).forEach((bp) => bySym.set(bp.symbol, bp));
+
+    const reconciled = [];
+    const seen = new Set();
+    for (const pos of this.state.activePositions) {
+      const bp = bySym.get(pos.symbol);
+      if (bp) {
+        const lev = Number(bp.leverage || pos.leverage || this.state.leverage || 5);
+        const mv = Math.abs(Number(bp.market_value || pos.notionalUsdt || 0));
+        const margin = pos.marginUsdt || roundToDecimals(mv / lev, 2);
+        const pnl = Number(bp.unrealized_pl || 0);
+        reconciled.push({
+          ...pos,
+          side: bp.side || pos.side,
+          entryPrice: Number(bp.avg_entry_price || pos.entryPrice),
+          currentPrice: Number(bp.current_price || pos.currentPrice),
+          qty: Number(bp.qty || pos.qty || 0),
+          notionalUsdt: roundToDecimals(mv, 2),
+          marginUsdt: margin,
+          leverage: lev,
+          tpPrice: bp.tpPrice || pos.tpPrice,
+          slPrice: bp.slPrice || pos.slPrice,
+          unrealizedPnl: roundToDecimals(pnl, 2),
+          unrealizedRoePct: margin > 0 ? roundToDecimals((pnl / margin) * 100, 2) : 0,
+          alpacaMirrored: true
+        });
+        seen.add(pos.symbol);
+      }
+    }
+
+    bySym.forEach((bp, sym) => {
+      if (seen.has(sym)) return;
+      const entry = Number(bp.avg_entry_price || 0);
+      const cur = Number(bp.current_price || entry);
+      const lev = Number(bp.leverage || this.state.leverage || 5);
+      const mv = Math.abs(Number(bp.market_value || 0));
+      const margin = roundToDecimals(Math.max(1, mv / lev), 2);
+      const pnl = Number(bp.unrealized_pl || 0);
+      const a = analysesByPair[sym];
+      const atr = a?.atr || entry * 0.005;
+      const side = bp.side || 'LONG';
+      const rp = a
+        ? this.swarmEngine.runRiskArchitectAgent(a, side, {
+            capitalAllocation: margin,
+            leverage: lev,
+            slAtrMult: this.state.slAtrMult,
+            tpAtrMult: this.state.tpAtrMult
+          })
+        : {
+            tpPrice: side === 'LONG' ? entry + atr * this.state.tpAtrMult : entry - atr * this.state.tpAtrMult,
+            slPrice: side === 'LONG' ? entry - atr * this.state.slAtrMult : entry + atr * this.state.slAtrMult
+          };
+
+      reconciled.push({
+        id: `byb_${sym}_${Date.now()}`,
+        symbol: sym,
+        side,
+        source: 'BYBIT_SYNC',
+        feedMode: 'LIVE_BINANCE',
+        openTime: Date.now(),
+        entryPrice: entry,
+        currentPrice: cur,
+        marginUsdt: margin,
+        leverage: lev,
+        notionalUsdt: roundToDecimals(mv, 2),
+        qty: Number(bp.qty || 0),
+        tpPrice: bp.tpPrice || rp.tpPrice,
+        slPrice: bp.slPrice || rp.slPrice,
+        initialSlPrice: bp.slPrice || rp.slPrice,
+        trailingActive: false,
+        bestPrice: cur,
+        unrealizedPnl: roundToDecimals(pnl, 2),
+        unrealizedRoePct: margin > 0 ? roundToDecimals((pnl / margin) * 100, 2) : 0,
+        consensusScore: 75,
+        confidence: 75,
+        thesis: 'Synced from Bybit Testnet Unified Account',
+        alpacaMirrored: true
+      });
+    });
+
+    this.state.activePositions = reconciled;
+
+    if (Array.isArray(closedPnlRecords) && closedPnlRecords.length > 0) {
+      const existingIds = new Set(this.state.tradeHistory.map((t) => t.id));
+      for (const rec of closedPnlRecords) {
+        const closeTs = Number(rec.updatedTime || rec.createdTime || Date.now());
+        const openTs = Number(rec.createdTime || closeTs - 60000);
+        const histId = `byb_hist_${rec.orderId || closeTs}_${rec.symbol}`;
+        const already = existingIds.has(histId) || this.state.tradeHistory.some(
+          (t) => t.symbol === rec.symbol && Math.abs((t.closeTime || 0) - closeTs) < 60000
+        );
+        if (!already) {
+          const entry = Number(rec.avgEntryPrice || 0);
+          const exit = Number(rec.avgExitPrice || 0);
+          const qty = Number(rec.qty || 0);
+          const lev = Number(rec.leverage || this.state.leverage || 5);
+          const notional = roundToDecimals(entry * qty, 2);
+          const margin = roundToDecimals(Math.max(1, notional / lev), 2);
+          const pnl = roundToDecimals(Number(rec.closedPnl || 0), 2);
+          const roe = margin > 0 ? roundToDecimals((pnl / margin) * 100, 2) : 0;
+          // In Bybit closed-pnl, side is the closing order side ('Sell' closes LONG, 'Buy' closes SHORT)
+          const posSide = rec.side === 'Buy' ? 'SHORT' : 'LONG';
+          this.state.tradeHistory.push({
+            id: histId,
+            symbol: rec.symbol,
+            side: posSide,
+            source: 'BYBIT_SYNC',
+            feedMode: 'LIVE_BINANCE',
+            openTime: openTs,
+            closeTime: closeTs,
+            durationSec: Math.max(1, Math.round((closeTs - openTs) / 1000)),
+            entryPrice: entry,
+            exitPrice: exit,
+            tpPrice: exit,
+            slPrice: entry,
+            marginUsdt: margin,
+            leverage: lev,
+            notionalUsdt: notional,
+            realizedPnl: pnl,
+            realizedRoePct: roe,
+            reason: 'BYBIT_FILL',
+            alpacaMirrored: true,
+            balanceAfter: equity
+          });
+          existingIds.add(histId);
+        }
+      }
+      this.state.tradeHistory.sort((a, b) => (b.closeTime || 0) - (a.closeTime || 0));
+      if (this.state.tradeHistory.length > 100) {
+        this.state.tradeHistory = this.state.tradeHistory.slice(0, 100);
+      }
+    }
+
+    const usedMargin = reconciled.reduce((s, p) => s + (p.marginUsdt || 0), 0);
+    this.state.initialCapital = equity;
+    this.state.walletBalance = roundToDecimals(Math.max(0, equity - usedMargin), 2);
+    this.saveState();
+    this._emitChange();
   }
 
   /**
@@ -1785,8 +1930,9 @@ export class PaperExecutionEngine {
     });
 
     // Execute queued closes
+    const activeBroker = this.getActiveBroker ? this.getActiveBroker() : null;
     positionsToClose.forEach((item) => {
-      if (this.alpacaBroker && this.alpacaBroker.isEnabled() && this.onBrokerCloseRequest) {
+      if (activeBroker && this.onBrokerCloseRequest) {
         if (this._pendingBrokerCloses.has(item.id)) return;
         const pos = this.state.activePositions.find((p) => p.id === item.id);
         if (!pos) return;
@@ -1815,15 +1961,15 @@ export class PaperExecutionEngine {
    * Finds the highest-conviction 15m swarm signal above user threshold and opens an Auto-Scalp position
    */
   _tryAutoScalpEntry(reports) {
-    const alpacaActive = Boolean(this.alpacaBroker && this.alpacaBroker.isEnabled());
-    if (alpacaActive && this._pendingBrokerOpen) return;
+    const activeBroker = this.getActiveBroker ? this.getActiveBroker() : null;
+    if (activeBroker && this._pendingBrokerOpen) return;
 
     const candidates = Object.values(reports || {})
       .filter((r) => {
         if (!r || r.riskPlan?.veto) return false;
-        if (alpacaActive) {
+        if (activeBroker?.type === 'ALPACA') {
           if (r.action !== 'LONG') return false;
-          if (!this.alpacaBroker.isPairTradable(r.symbol)) return false;
+          if (!activeBroker.instance.isPairTradable(r.symbol)) return false;
         } else {
           if (r.action !== 'LONG' && r.action !== 'SHORT') return false;
         }
@@ -1860,7 +2006,7 @@ export class PaperExecutionEngine {
       thesis: best.agents.exec.reasoning
     };
 
-    if (alpacaActive && this.onBrokerOpenRequest) {
+    if (activeBroker && this.onBrokerOpenRequest) {
       this._pendingBrokerOpen = true;
       Promise.resolve(this.onBrokerOpenRequest(orderParams)).finally(() => {
         this._pendingBrokerOpen = false;

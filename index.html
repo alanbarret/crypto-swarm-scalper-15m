@@ -11,7 +11,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="./css/styles.css?v=19" />
+  <link rel="stylesheet" href="./css/styles.css?v=20" />
 </head>
 <body>
   <div id="app" class="terminal-app">
@@ -516,7 +516,7 @@
 
         <div class="modal-body">
           <p class="text-secondary" style="font-size:11px; line-height:1.45;">
-            When you connect your AI provider key (e.g. <strong>OpenAI</strong>), all 5 swarm agents automatically route to the optimal models within your connected provider (e.g. <code>gpt-4o-mini</code> for high-speed 8-pair screening and <code>gpt-4o</code> / <code>o3-mini</code> for structure, order-flow, risk geometry, and master consensus).
+            When you connect your AI provider key (e.g. <strong>OpenAI</strong>), all 5 swarm agents automatically route to the optimal models within your connected provider (e.g. <code>gpt-6-luna</code> for high-speed 8-pair screening and <code>gpt-6.2-sol</code> / <code>gpt-6.2-astra</code> for structure, order-flow, risk geometry, and master consensus).
           </p>
 
           <div class="provider-grid" id="llm-provider-grid">
@@ -525,16 +525,16 @@
               <span class="provider-desc">0ms deterministic 5-agent math • Zero API cost</span>
             </div>
             <div class="provider-option" data-provider="GEMINI">
-              <span class="provider-name">✦ Google Gemini 2.5</span>
-              <span class="provider-desc">gemini-2.5-pro &amp; 2.5-flash • Frontier quant synthesis</span>
+              <span class="provider-name">✦ Google Gemini 4 / 3.8</span>
+              <span class="provider-desc">gemini-4-neon &amp; 3.8-flash • Frontier quant synthesis</span>
             </div>
             <div class="provider-option" data-provider="OPENAI">
-              <span class="provider-name">◎ OpenAI Reasoning</span>
-              <span class="provider-desc">o3-mini &amp; gpt-4o • Deep risk math &amp; TP/SL geometry</span>
+              <span class="provider-name">◎ OpenAI GPT-6.2</span>
+              <span class="provider-desc">gpt-6.2-astra &amp; gpt-6.2-sol • Deep risk math &amp; TP/SL</span>
             </div>
             <div class="provider-option" data-provider="ANTHROPIC">
-              <span class="provider-name">◈ Claude 3.7 Sonnet</span>
-              <span class="provider-desc">claude-3-7-sonnet • Extended market structure critique</span>
+              <span class="provider-name">◈ Claude 5.5 / Fable 5.2</span>
+              <span class="provider-desc">claude-opus-5-5 &amp; sonnet-5-5 • Structure critique</span>
             </div>
             <div class="provider-option" data-provider="DEEPSEEK" style="grid-column: 1 / -1;">
               <span class="provider-name">❖ DeepSeek-R1 Reasoner</span>
@@ -661,6 +661,6 @@
     <div id="toast-container" class="toast-container" aria-live="polite"></div>
   </div>
 
-  <script type="module" src="./js/app.js?v=19"></script>
+  <script type="module" src="./js/app.js?v=20"></script>
 </body>
 </html>

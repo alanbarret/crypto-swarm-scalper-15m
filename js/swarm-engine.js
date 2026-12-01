@@ -87,21 +87,23 @@ export class SwarmEngine {
         { id: 'QUANT_ENSEMBLE_V2', label: 'Deterministic Quant Multi-Agent Ensemble (0ms Latency, Zero API Cost)' }
       ],
       GEMINI: [
-        { id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash (Recommended • Universal Access & Ultra-Low Latency)' },
-        { id: 'gemini-2.5-pro', label: 'Gemini 2.5 Pro (Deep Quantitative & Multi-Agent Reasoning)' },
-        { id: 'gemini-2.0-flash', label: 'Gemini 2.0 Flash (High-Speed 15m Scalp Synthesis)' },
-        { id: 'gemini-1.5-pro', label: 'Gemini 1.5 Pro (Broad Tier Compatibility)' }
+        { id: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash (Recommended • Latest Fast Quant & Reasoning)' },
+        { id: 'gemini-4-neon', label: 'Gemini 4 Neon (Deep Multi-Agent Quantitative Synthesis)' },
+        { id: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen (Free-Tier Compatible Fast Synthesis)' },
+        { id: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash-Lite (Ultra-Low Latency Screening)' }
       ],
       OPENAI: [
-        { id: 'gpt-4o', label: 'OpenAI GPT-4o (Recommended • Universal Tier Access & Institutional Structure)' },
-        { id: 'gpt-4o-mini', label: 'OpenAI GPT-4o-mini (Fast Sub-Second Scalp Validation)' },
-        { id: 'o3-mini', label: 'OpenAI o3-mini (Frontier Reasoning • Requires Tier 3+ API Key)' },
-        { id: 'o1-mini', label: 'OpenAI o1-mini (Quantitative Math Reasoning)' }
+        { id: 'gpt-6.2-sol', label: 'GPT-6.2 Sol (Recommended • Latest Agentic & Quantitative Workhorse)' },
+        { id: 'gpt-6.2-astra', label: 'GPT-6.2 Astra (Flagship Deep Reasoning & Risk Geometry)' },
+        { id: 'gpt-6.1-terra', label: 'GPT-6.1 Terra (Fast Visual & Price-Action Reasoning)' },
+        { id: 'gpt-6-luna', label: 'GPT-6 Luna (Ultra-Fast High-Volume 8-Pair Screening)' },
+        { id: 'gpt-4o', label: 'OpenAI GPT-4o (Legacy Compatibility Fallback)' }
       ],
       ANTHROPIC: [
-        { id: 'claude-3-5-sonnet-20241022', label: 'Claude 3.5 Sonnet (Recommended • Verified Model ID & Order-Flow Critique)' },
-        { id: 'claude-3-7-sonnet-20250219', label: 'Claude 3.7 Sonnet (Extended Market Structure Critique)' },
-        { id: 'claude-3-5-haiku-20241022', label: 'Claude 3.5 Haiku (High-Speed 15m Signal Verification)' }
+        { id: 'claude-sonnet-5-5', label: 'Claude Sonnet 5.5 (Recommended • Best Speed & Intelligence)' },
+        { id: 'claude-opus-5-5', label: 'Claude Opus 5.5 (Strongest Agentic & Structure Critique)' },
+        { id: 'claude-fable-5-2', label: 'Claude Fable 5.2 (Maximum-Horizon Deep Reasoning)' },
+        { id: 'claude-haiku-5-5', label: 'Claude Haiku 5.5 (Fastest Signal Verification)' }
       ],
       DEEPSEEK: [
         { id: 'deepseek-chat', label: 'DeepSeek-V3 Chat (Recommended • Fast Quantitative Consensus & JSON)' },
@@ -751,13 +753,15 @@ export class SwarmEngine {
     // Build ordered model fallback cascade so an HTTP 404 (tier restriction / model ID alias) automatically falls back to universally available models
     const buildModelCascade = (prov, preferred) => {
       const defaults = {
-        GEMINI: ['gemini-2.5-flash', 'gemini-2.5-pro', 'gemini-2.0-flash', 'gemini-1.5-pro', 'gemini-1.5-flash'],
-        OPENAI: ['gpt-4o', 'gpt-4o-mini', 'o3-mini', 'o1-mini'],
+        GEMINI: ['gemini-3.8-flash', 'gemini-4-neon', 'gemini-4-hydrogen', 'gemini-3.5-flash-lite', 'gemini-2.5-flash'],
+        OPENAI: ['gpt-6.2-sol', 'gpt-6.2-astra', 'gpt-6.1-terra', 'gpt-6-luna', 'gpt-5', 'gpt-4o', 'gpt-4o-mini'],
         ANTHROPIC: [
-          'claude-3-5-sonnet-20241022',
-          'claude-3-7-sonnet-20250219',
-          'claude-3-5-haiku-20241022',
-          'claude-3-haiku-20240307'
+          'claude-sonnet-5-5',
+          'claude-opus-5-5',
+          'claude-fable-5-2',
+          'claude-haiku-5-5',
+          'claude-sonnet-4-6',
+          'claude-3-5-sonnet-20241022'
         ],
         DEEPSEEK: ['deepseek-chat', 'deepseek-reasoner']
       };

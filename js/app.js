@@ -877,25 +877,25 @@ class SwarmScalperApp {
     // Route each agent to the optimal model within the user's connected provider family
     const providerAgentModels = {
       OPENAI: {
-        scanner: 'gpt-4o-mini (Fast Screen)',
-        tech: selectedPrimary || 'gpt-4o',
-        flow: selectedPrimary || 'gpt-4o',
-        risk: 'gpt-4o / o3-mini',
-        exec: selectedPrimary || 'gpt-4o'
+        scanner: 'gpt-6-luna (Fast Screen)',
+        tech: selectedPrimary || 'gpt-6.2-sol',
+        flow: selectedPrimary || 'gpt-6.2-sol',
+        risk: 'gpt-6.2-astra',
+        exec: selectedPrimary || 'gpt-6.2-sol'
       },
       GEMINI: {
-        scanner: 'gemini-2.5-flash',
-        tech: selectedPrimary || 'gemini-2.5-pro',
-        flow: 'gemini-2.5-flash',
-        risk: selectedPrimary || 'gemini-2.5-pro',
-        exec: selectedPrimary || 'gemini-2.5-pro'
+        scanner: 'gemini-3.5-flash-lite',
+        tech: selectedPrimary || 'gemini-3.8-flash',
+        flow: 'gemini-4-hydrogen',
+        risk: selectedPrimary || 'gemini-4-neon',
+        exec: selectedPrimary || 'gemini-3.8-flash'
       },
       ANTHROPIC: {
-        scanner: 'claude-3-5-haiku',
-        tech: selectedPrimary || 'claude-3-5-sonnet',
-        flow: selectedPrimary || 'claude-3-5-sonnet',
-        risk: selectedPrimary || 'claude-3-5-sonnet',
-        exec: selectedPrimary || 'claude-3-5-sonnet'
+        scanner: 'claude-haiku-5-5',
+        tech: selectedPrimary || 'claude-sonnet-5-5',
+        flow: selectedPrimary || 'claude-sonnet-5-5',
+        risk: 'claude-opus-5-5',
+        exec: selectedPrimary || 'claude-sonnet-5-5'
       },
       DEEPSEEK: {
         scanner: 'deepseek-v3',

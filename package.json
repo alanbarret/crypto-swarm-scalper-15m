@@ -1,0 +1,10 @@
+{
+  "name": "crypto-swarm-scalper-15m",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "SWARM//SCALP 15M — 5-Agent Quantitative Crypto Scalping Terminal & 24/7 Headless Worker",
+  "scripts": {
+    "bot": "node bot/worker.mjs"
+  }
+}

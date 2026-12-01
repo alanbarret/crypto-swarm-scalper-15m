@@ -1,0 +1,35 @@
+name: 24/7 Crypto Swarm Scalper (Alpaca Paper)
+
+on:
+  schedule:
+    # Runs every 5 minutes 24/7 to monitor TP/SL and scan 15m setups
+    - cron: '*/5 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  scalp:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Run 15m Swarm Scalper Worker
+        env:
+          ALPACA_API_KEY: ${{ secrets.ALPACA_API_KEY }}
+          ALPACA_API_SECRET: ${{ secrets.ALPACA_API_SECRET }}
+          MARGIN_PCT: '0.25'
+          LEVERAGE: '5'
+          SL_ATR_MULT: '1.4'
+          TP_ATR_MULT: '2.6'
+          CONFIDENCE_THRESHOLD: '74'
+          MAX_CONCURRENT_POSITIONS: '3'
+        run: node bot/worker.mjs

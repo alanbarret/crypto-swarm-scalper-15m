@@ -1107,9 +1107,10 @@ export class PaperExecutionEngine {
       }
     }
 
-    const usedMargin = reconciled.reduce((s, p) => s + (p.marginUsdt || 0), 0);
+    // Wallet balance excludes unrealizedPnL (NOT usedMargin, since getAvailableMargin subtracts usedMargin)
+    const totalUnrealized = reconciled.reduce((s, p) => s + (Number(p.unrealizedPnl) || 0), 0);
     this.state.initialCapital = equity;
-    this.state.walletBalance = roundToDecimals(Math.max(0, equity - usedMargin), 2);
+    this.state.walletBalance = roundToDecimals(Math.max(0, equity - totalUnrealized), 2);
     this.saveState();
     this._emitChange();
   }
@@ -1273,10 +1274,10 @@ export class PaperExecutionEngine {
       }
     }
 
-    // Wallet balance = equity minus margin currently allocated
-    const usedMargin = reconciled.reduce((s, p) => s + (p.marginUsdt || 0), 0);
+    // Wallet balance excludes unrealizedPnL (NOT usedMargin, since getAvailableMargin subtracts usedMargin)
+    const totalUnrealized = reconciled.reduce((s, p) => s + (Number(p.unrealizedPnl) || 0), 0);
     this.state.initialCapital = equity;
-    this.state.walletBalance = roundToDecimals(Math.max(0, equity - usedMargin), 2);
+    this.state.walletBalance = roundToDecimals(Math.max(0, equity - totalUnrealized), 2);
     this.saveState();
     this._emitChange();
   }

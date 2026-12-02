@@ -7,7 +7,7 @@
  */
 
 import { SUPPORTED_PAIRS, PAIR_METADATA, MarketFeed } from './market-feed.js?v=24';
-import { SwarmEngine, PaperExecutionEngine } from './swarm-engine.js?v=12';
+import { SwarmEngine, PaperExecutionEngine } from './swarm-engine.js?v=26';
 import { CandlestickChart } from './chart-renderer.js?v=12';
 import { AlpacaPaperBroker } from './alpaca-broker.js?v=2';
 import { BybitTestBroker } from './bybit-broker.js?v=2';

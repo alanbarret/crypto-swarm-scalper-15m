@@ -1049,10 +1049,17 @@ export class PaperExecutionEngine {
 
     this.state.activePositions = reconciled;
 
+    // Keep only Bybit history when Bybit is active, and respect pnlResetAt
+    const resetAt = Number(this.state.pnlResetAt || 0);
+    this.state.tradeHistory = this.state.tradeHistory.filter(
+      (t) => (t.source === 'BYBIT_SYNC' || String(t.id || '').startsWith('byb_')) && (t.closeTime || 0) >= resetAt
+    );
+
     if (Array.isArray(closedPnlRecords) && closedPnlRecords.length > 0) {
       const existingIds = new Set(this.state.tradeHistory.map((t) => t.id));
       for (const rec of closedPnlRecords) {
         const closeTs = Number(rec.updatedTime || rec.createdTime || Date.now());
+        if (closeTs < resetAt) continue;
         const openTs = Number(rec.createdTime || closeTs - 60000);
         const histId = `byb_hist_${rec.orderId || closeTs}_${rec.symbol}`;
         const already = existingIds.has(histId) || this.state.tradeHistory.some(
@@ -1389,6 +1396,20 @@ export class PaperExecutionEngine {
     this.state = this._getDefaultState(cleanCap);
     this.state.llmConfig = preservedLlm;
     this._syncSwarmConfig();
+    this.saveState();
+    this._emitChange();
+    return this.getAccountSummary();
+  }
+
+  resetBrokerPnL() {
+    const currentEq = this.getTotalEquity();
+    this.state.tradeHistory = [];
+    this.state.pnlResetAt = Date.now();
+    this.state.initialCapital = currentEq;
+    this.state.equityCurve = [
+      { time: Date.now() - 3600000, equity: currentEq },
+      { time: Date.now(), equity: currentEq }
+    ];
     this.saveState();
     this._emitChange();
     return this.getAccountSummary();

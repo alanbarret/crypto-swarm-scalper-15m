@@ -563,7 +563,13 @@ class SwarmScalperApp {
       await this.handleTestBrokerConnection();
     });
 
+    document.getElementById('btn-reset-broker-pnl')?.addEventListener('click', () => {
+      this.executionEngine.resetBrokerPnL();
+      this.showToast('Net PnL, Win%, and Trade History reset to $0.00', 'info');
+    });
+
     document.getElementById('btn-save-broker')?.addEventListener('click', async () => {
+      const prevBroker = this.activeBrokerType;
       const target = this.modalBrokerType || 'NONE';
       if (target === 'ALPACA') {
         const apiKey = document.getElementById('input-alpaca-key')?.value.trim() || '';
@@ -573,6 +579,7 @@ class SwarmScalperApp {
         this._saveActiveBrokerType('ALPACA');
         const ok = await this.handleTestBrokerConnection();
         if (!ok) return;
+        if (prevBroker !== 'ALPACA') this.executionEngine.resetBrokerPnL();
         await this.marketFeed.setPreferredSource('BINANCE');
         await this.syncFromActiveBroker(false);
       } else if (target === 'BYBIT') {
@@ -584,12 +591,14 @@ class SwarmScalperApp {
         this._saveActiveBrokerType('BYBIT');
         const ok = await this.handleTestBrokerConnection();
         if (!ok) return;
+        if (prevBroker !== 'BYBIT') this.executionEngine.resetBrokerPnL();
         await this.marketFeed.setPreferredSource(env === 'TESTNET' ? 'BYBIT_TESTNET' : 'BYBIT_DEMO');
         await this.syncFromActiveBroker(false);
       } else {
         this.alpacaBroker.saveConfig({ ...this.alpacaBroker.config, enabled: false });
         this.bybitBroker.saveConfig({ ...this.bybitBroker.config, enabled: false });
         this._saveActiveBrokerType('NONE');
+        if (prevBroker !== 'NONE') this.executionEngine.resetBrokerPnL();
         await this.marketFeed.setPreferredSource('BINANCE');
       }
 

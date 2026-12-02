@@ -11,7 +11,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="./css/styles.css?v=24" />
+  <link rel="stylesheet" href="./css/styles.css?v=25" />
 </head>
 <body>
   <div id="app" class="terminal-app">
@@ -640,6 +640,7 @@
         </div>
 
         <div class="modal-footer">
+          <button id="btn-reset-broker-pnl" type="button" class="cmd-btn" title="Clear closed trade history and reset Net PnL / Win% to $0.00">↺ Reset PnL</button>
           <button id="btn-test-broker" type="button" class="cmd-btn">Test Connection</button>
           <button id="btn-save-broker" type="button" class="cmd-btn primary">Save &amp; Switch Broker</button>
         </div>
@@ -692,6 +693,6 @@
     <div id="toast-container" class="toast-container" aria-live="polite"></div>
   </div>
 
-  <script type="module" src="./js/app.js?v=24"></script>
+  <script type="module" src="./js/app.js?v=25"></script>
 </body>
 </html>

@@ -39,7 +39,7 @@ jobs:
           BYBIT_API_KEY: ${{ secrets.BYBIT_API_KEY }}
           BYBIT_API_SECRET: ${{ secrets.BYBIT_API_SECRET }}
           MARGIN_PCT: '0.25'
-          LEVERAGE: '5'
+          LEVERAGE: '10'
           SL_ATR_MULT: '1.4'
           TP_ATR_MULT: '2.6'
           CONFIDENCE_THRESHOLD: '74'

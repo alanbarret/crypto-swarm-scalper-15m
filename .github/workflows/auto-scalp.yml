@@ -2,8 +2,8 @@ name: 24/7 Crypto Swarm Scalper (Alpaca / Bybit Testnet)
 
 on:
   schedule:
-    # Runs every 5 minutes 24/7 to monitor TP/SL and scan 15m setups
-    - cron: '*/5 * * * *'
+    # Offset 5-min schedule (2,7,12...) avoids GitHub :00/:05 cron congestion
+    - cron: '2-59/5 * * * *'
   workflow_dispatch:
     inputs:
       broker:

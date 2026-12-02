@@ -963,6 +963,39 @@ export class PaperExecutionEngine {
     this.onBrokerCloseRequest = onBrokerCloseRequest || null;
   }
 
+  _hydrateSyncedPosition(pos) {
+    const entry = Number(pos.entryPrice) || 1;
+    const cur = Number(pos.currentPrice) || entry;
+    const notional = Number(pos.notionalUsdt) || Number(pos.marginUsdt) || 1;
+    const margin = Number(pos.marginUsdt) || 1;
+    const tp = Number(pos.tpPrice) || (pos.side === 'SHORT' ? entry * 0.99 : entry * 1.01);
+    const sl = Number(pos.slPrice) || (pos.side === 'SHORT' ? entry * 1.006 : entry * 0.994);
+    const tpDist = Math.abs(tp - entry);
+    const slDist = Math.abs(entry - sl);
+    const pnl = Number(pos.unrealizedPnl) || 0;
+    const roe = margin > 0 ? roundToDecimals((pnl / margin) * 100, 2) : 0;
+    const expectedRewardUsdt = roundToDecimals(notional * (tpDist / entry), 2);
+    const expectedRiskUsdt = roundToDecimals(notional * (slDist / entry), 2);
+    const rrRatio = slDist > 0 ? roundToDecimals(tpDist / slDist, 2) : 1.85;
+    const distToTpPct = cur > 0 ? roundToDecimals((Math.abs(tp - cur) / cur) * 100, 2) : 0;
+    const distToSlPct = cur > 0 ? roundToDecimals((Math.abs(cur - sl) / cur) * 100, 2) : 0;
+
+    return {
+      ...pos,
+      quantity: pos.quantity ?? pos.qty ?? roundToDecimals(notional / entry, 4),
+      qty: pos.qty ?? pos.quantity ?? roundToDecimals(notional / entry, 4),
+      tpPrice: tp,
+      slPrice: sl,
+      roePct: roe,
+      unrealizedRoePct: roe,
+      expectedRewardUsdt,
+      expectedRiskUsdt,
+      rrRatio,
+      distToTpPct,
+      distToSlPct
+    };
+  }
+
   syncWithBybitAccount(accountInfo, bybitPositions = [], analysesByPair = {}, closedPnlRecords = []) {
     if (!accountInfo) return;
     const equity = roundToDecimals(Number(accountInfo.equity || accountInfo.cash || 0), 2);
@@ -978,7 +1011,7 @@ export class PaperExecutionEngine {
         const mv = Math.abs(Number(bp.market_value || pos.notionalUsdt || 0));
         const margin = pos.marginUsdt || roundToDecimals(mv / lev, 2);
         const pnl = Number(bp.unrealized_pl || 0);
-        reconciled.push({
+        reconciled.push(this._hydrateSyncedPosition({
           ...pos,
           side: bp.side || pos.side,
           entryPrice: Number(bp.avg_entry_price || pos.entryPrice),
@@ -990,9 +1023,8 @@ export class PaperExecutionEngine {
           tpPrice: bp.tpPrice || pos.tpPrice,
           slPrice: bp.slPrice || pos.slPrice,
           unrealizedPnl: roundToDecimals(pnl, 2),
-          unrealizedRoePct: margin > 0 ? roundToDecimals((pnl / margin) * 100, 2) : 0,
           alpacaMirrored: true
-        });
+        }));
         seen.add(pos.symbol);
       }
     }
@@ -1020,7 +1052,7 @@ export class PaperExecutionEngine {
             slPrice: side === 'LONG' ? entry - atr * this.state.slAtrMult : entry + atr * this.state.slAtrMult
           };
 
-      reconciled.push({
+      reconciled.push(this._hydrateSyncedPosition({
         id: `byb_${sym}_${Date.now()}`,
         symbol: sym,
         side,
@@ -1039,12 +1071,11 @@ export class PaperExecutionEngine {
         trailingActive: false,
         bestPrice: cur,
         unrealizedPnl: roundToDecimals(pnl, 2),
-        unrealizedRoePct: margin > 0 ? roundToDecimals((pnl / margin) * 100, 2) : 0,
         consensusScore: 75,
         confidence: 75,
         thesis: 'Synced from Bybit Testnet Unified Account',
         alpacaMirrored: true
-      });
+      }));
     });
 
     this.state.activePositions = reconciled;

@@ -7,7 +7,7 @@
  */
 
 import { SUPPORTED_PAIRS, PAIR_METADATA, MarketFeed } from './market-feed.js?v=24';
-import { SwarmEngine, PaperExecutionEngine } from './swarm-engine.js?v=26';
+import { SwarmEngine, PaperExecutionEngine } from './swarm-engine.js?v=27';
 import { CandlestickChart } from './chart-renderer.js?v=12';
 import { AlpacaPaperBroker } from './alpaca-broker.js?v=2';
 import { BybitTestBroker } from './bybit-broker.js?v=2';
@@ -1524,16 +1524,16 @@ class SwarmScalperApp {
             </div>
           </td>
           <td data-label="Size / Margin">
-            <div>$${pos.notionalUsdt.toFixed(2)} <span class="text-secondary">(${pos.quantity})</span></div>
-            <div class="text-secondary" style="font-size:9.5px;">Margin: $${pos.marginUsdt.toFixed(2)} USDT</div>
+            <div>$${Number(pos.notionalUsdt || 0).toFixed(2)} <span class="text-secondary">(${pos.quantity ?? pos.qty ?? 0})</span></div>
+            <div class="text-secondary" style="font-size:9.5px;">Margin: $${Number(pos.marginUsdt || 0).toFixed(2)} USDT</div>
           </td>
           <td data-label="Entry / Mark">
             <div>Entry: $${this.formatPrice(pos.symbol, pos.entryPrice)}</div>
             <div class="text-cyan">Mark: $${this.formatPrice(pos.symbol, pos.currentPrice)}</div>
           </td>
           <td data-label="Unrealized PnL (ROE%)">
-            <div class="${pnlClass}" style="font-weight:700;">${pnlSign}$${pos.unrealizedPnl.toFixed(2)} USDT</div>
-            <div class="${pnlClass}" style="font-size:10px;">${pnlSign}${pos.roePct.toFixed(2)}% ROE</div>
+            <div class="${pnlClass}" style="font-weight:700;">${pnlSign}$${Number(pos.unrealizedPnl || 0).toFixed(2)} USDT</div>
+            <div class="${pnlClass}" style="font-size:10px;">${pnlSign}${Number(pos.roePct ?? pos.unrealizedRoePct ?? 0).toFixed(2)}% ROE</div>
           </td>
           <td data-label="Take-Profit (Editable)">
             <div style="display:flex; align-items:center; gap:4px;">
@@ -1544,10 +1544,10 @@ class SwarmScalperApp {
                 data-pos-id="${pos.id}"
                 data-field="tpPrice"
                 data-pos-input-id="${pos.id}-tp"
-                value="${pos.tpPrice.toFixed(decimals)}"
+                value="${Number(pos.tpPrice || 0).toFixed(decimals)}"
                 title="Edit Take-Profit Price (Press Enter or blur to apply)"
               />
-              <span class="text-long" style="font-size:9.5px;">+$${pos.expectedRewardUsdt.toFixed(2)}</span>
+              <span class="text-long" style="font-size:9.5px;">+$${Number(pos.expectedRewardUsdt || 0).toFixed(2)}</span>
             </div>
           </td>
           <td data-label="Stop-Loss (Editable)">
@@ -1559,18 +1559,18 @@ class SwarmScalperApp {
                 data-pos-id="${pos.id}"
                 data-field="slPrice"
                 data-pos-input-id="${pos.id}-sl"
-                value="${pos.slPrice.toFixed(decimals)}"
+                value="${Number(pos.slPrice || 0).toFixed(decimals)}"
                 title="Edit Stop-Loss Price (Press Enter or blur to apply)"
               />
-              <span class="text-short" style="font-size:9.5px;">${pos.trailingActive ? '🔒TRAIL' : `-$${pos.expectedRiskUsdt.toFixed(2)}`}</span>
+              <span class="text-short" style="font-size:9.5px;">${pos.trailingActive ? '🔒TRAIL' : `-$${Number(pos.expectedRiskUsdt || 0).toFixed(2)}`}</span>
             </div>
           </td>
           <td data-label="SL ↔ TP Progress">
             <div class="position-progress-wrap">
               <div class="position-progress-labels">
-                <span class="text-short">SL ${pos.distToSlPct.toFixed(2)}%</span>
-                <span>R:R 1:${pos.rrRatio}</span>
-                <span class="text-long">TP ${pos.distToTpPct.toFixed(2)}%</span>
+                <span class="text-short">SL ${Number(pos.distToSlPct || 0).toFixed(2)}%</span>
+                <span>R:R 1:${pos.rrRatio ?? '1.85'}</span>
+                <span class="text-long">TP ${Number(pos.distToTpPct || 0).toFixed(2)}%</span>
               </div>
               <div class="sl-tp-progress-track">
                 <div class="sl-tp-progress-fill" style="width:${barWidth}%; background-color:${pos.unrealizedPnl >= 0 ? 'var(--long)' : 'var(--short)'};"></div>

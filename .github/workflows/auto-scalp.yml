@@ -13,6 +13,11 @@ on:
         options:
           - ALPACA
           - BYBIT
+      print_report:
+        description: 'Print Bybit Closed PnL Analytics Report (no new trades)'
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -33,6 +38,7 @@ jobs:
       - name: Run 15m Swarm Scalper Worker
         env:
           BROKER: ${{ github.event.inputs.broker || vars.ACTIVE_BROKER || 'ALPACA' }}
+          PRINT_REPORT: ${{ github.event.inputs.print_report || 'false' }}
           ALPACA_API_KEY: ${{ secrets.ALPACA_API_KEY }}
           ALPACA_API_SECRET: ${{ secrets.ALPACA_API_SECRET }}
           BYBIT_ENV: ${{ vars.BYBIT_ENV || 'TESTNET' }}

@@ -102,6 +102,33 @@ async function main() {
     `\n${CFG.broker} Account (${acctTest.accountNumber || acctTest.env || 'ACTIVE'}) | Equity: $${equity.toFixed(2)} | Available: $${buyingPower.toFixed(2)} | Open Positions: ${openPositions.length}`
   );
 
+  if (process.env.PRINT_REPORT === 'true' && isBybit) {
+    const res = await broker._request('GET', '/v5/position/closed-pnl', { category: 'linear', limit: '100' });
+    const list = (res?.list || []).slice().reverse();
+    console.log(`\n=== BYBIT CLOSED PNL REPORT (${list.length} trades) ===`);
+    let wins = 0, losses = 0, grossWin = 0, grossLoss = 0;
+    const byPair = {};
+    const bySide = { LONG: { n: 0, w: 0, pnl: 0 }, SHORT: { n: 0, w: 0, pnl: 0 } };
+    for (const r of list) {
+      const side = r.side === 'Buy' ? 'SHORT' : 'LONG';
+      const pnl = Number(r.closedPnl || 0);
+      const ts = new Date(Number(r.updatedTime || r.createdTime || 0)).toISOString().slice(5, 16);
+      console.log(`TRADE | ${ts} | ${r.symbol.padEnd(8)} | ${side.padEnd(5)} | qty=${r.qty} | in=${r.avgEntryPrice} | out=${r.avgExitPrice} | lev=${r.leverage}x | pnl=${pnl.toFixed(4)}`);
+      if (pnl > 0) { wins++; grossWin += pnl; } else { losses++; grossLoss += Math.abs(pnl); }
+      byPair[r.symbol] = byPair[r.symbol] || { n: 0, w: 0, pnl: 0 };
+      byPair[r.symbol].n++; if (pnl > 0) byPair[r.symbol].w++; byPair[r.symbol].pnl += pnl;
+      bySide[side].n++; if (pnl > 0) bySide[side].w++; bySide[side].pnl += pnl;
+    }
+    const net = grossWin - grossLoss;
+    const pf = grossLoss > 0 ? (grossWin / grossLoss).toFixed(2) : 'inf';
+    console.log(`SUMMARY | Total=${list.length} | Wins=${wins} (${list.length ? ((wins / list.length) * 100).toFixed(1) : 0}%) | Losses=${losses} | Net=$${net.toFixed(2)} | GrossWin=$${grossWin.toFixed(2)} | GrossLoss=-$${grossLoss.toFixed(2)} | AvgWin=$${wins ? (grossWin / wins).toFixed(2) : 0} | AvgLoss=-$${losses ? (grossLoss / losses).toFixed(2) : 0} | PF=${pf}`);
+    console.log(`BY_SIDE | LONG: ${bySide.LONG.n}T (${bySide.LONG.w}W) $${bySide.LONG.pnl.toFixed(2)} | SHORT: ${bySide.SHORT.n}T (${bySide.SHORT.w}W) $${bySide.SHORT.pnl.toFixed(2)}`);
+    for (const [s, d] of Object.entries(byPair).sort((a, b) => b[1].pnl - a[1].pnl)) {
+      console.log(`BY_PAIR | ${s.padEnd(8)} | ${d.n}T | ${d.w}W (${((d.w / d.n) * 100).toFixed(0)}%) | $${d.pnl.toFixed(2)}`);
+    }
+    process.exit(0);
+  }
+
   // 4. Check TP / SL / Trailing Stop on open positions
   const openSymbols = new Set();
   for (const pos of openPositions) {

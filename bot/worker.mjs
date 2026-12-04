@@ -180,9 +180,43 @@ async function main() {
     process.exit(0);
   }
 
+  // Build per-symbol loss cooldown map (from Bybit closed-pnl)
+  const cooldownMs = CFG.cooldownMinutes * 60 * 1000;
+  const nowMs = Date.now();
+  const cooledDownSymbols = new Map();
+  if (isBybit && Array.isArray(synced.closedPnlRecords)) {
+    for (const rec of synced.closedPnlRecords) {
+      const closedAt = Number(rec.updatedTime || rec.createdTime || 0);
+      const pnl = Number(rec.closedPnl || 0);
+      if (pnl < 0 && nowMs - closedAt < cooldownMs) {
+        const prev = cooledDownSymbols.get(rec.symbol) || 0;
+        if (closedAt > prev) cooledDownSymbols.set(rec.symbol, closedAt);
+      }
+    }
+  }
+
+  // Fetch 4H trend for BTCUSDT + allowed pairs when enabled
+  const allowedSet = new Set(CFG.allowedPairs);
+  const trend4hByPair = {};
+  if (CFG.use4hTrendFilter) {
+    const symsToCheck = Array.from(new Set(['BTCUSDT', ...CFG.allowedPairs]));
+    await Promise.all(
+      symsToCheck.map(async (s) => {
+        trend4hByPair[s] = await fetch4hTrend(s, isBybit, CFG.bybitEnv);
+      })
+    );
+    const btc4h = trend4hByPair.BTCUSDT;
+    console.log(
+      `\n4H Regime Filter | BTCUSDT: ${btc4h?.trend || 'NEUTRAL'} (Price $${btc4h?.price?.toFixed(1) || 0} vs EMA50 $${btc4h?.ema50?.toFixed(1) || 0})`
+    );
+  }
+
+  const btc4hTrend = trend4hByPair.BTCUSDT?.trend || 'NEUTRAL';
+
   const candidates = Object.values(reports)
     .filter((r) => {
       if (!r || r.riskPlan?.veto) return false;
+      if (!allowedSet.has(r.symbol)) return false;
       if (isBybit) {
         if (r.action !== 'LONG' && r.action !== 'SHORT') return false;
       } else {
@@ -191,7 +225,26 @@ async function main() {
       }
       if (r.confidence < CFG.confidenceThreshold) return false;
       if (!r.agentsAligned) return false;
-      return !openSymbols.has(r.symbol);
+      if (openSymbols.has(r.symbol)) return false;
+
+      if (cooledDownSymbols.has(r.symbol)) {
+        const minsAgo = Math.round((nowMs - cooledDownSymbols.get(r.symbol)) / 60000);
+        console.log(`   [COOLDOWN] Skipping ${r.symbol} ${r.action} (stopped out ${minsAgo}m ago < ${CFG.cooldownMinutes}m)`);
+        return false;
+      }
+
+      if (CFG.use4hTrendFilter) {
+        const pair4h = trend4hByPair[r.symbol]?.trend || 'NEUTRAL';
+        if (r.action === 'LONG' && (pair4h === 'BEARISH' || btc4hTrend === 'BEARISH')) {
+          console.log(`   [4H_FILTER] Blocked counter-trend LONG ${r.symbol} (Pair 4H: ${pair4h}, BTC 4H: ${btc4hTrend})`);
+          return false;
+        }
+        if (r.action === 'SHORT' && (pair4h === 'BULLISH' || btc4hTrend === 'BULLISH')) {
+          console.log(`   [4H_FILTER] Blocked counter-trend SHORT ${r.symbol} (Pair 4H: ${pair4h}, BTC 4H: ${btc4hTrend})`);
+          return false;
+        }
+      }
+      return true;
     })
     .sort((a, b) => (b.confidence * 0.65 + b.opportunityScore * 0.35) - (a.confidence * 0.65 + a.opportunityScore * 0.35));
 

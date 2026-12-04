@@ -50,4 +50,7 @@ jobs:
           TP_ATR_MULT: '2.6'
           CONFIDENCE_THRESHOLD: '74'
           MAX_CONCURRENT_POSITIONS: '3'
+          ALLOWED_PAIRS: 'BTCUSDT,ETHUSDT,SOLUSDT,BNBUSDT,XRPUSDT'
+          COOLDOWN_MINUTES: '45'
+          USE_4H_TREND_FILTER: 'true'
         run: node bot/worker.mjs

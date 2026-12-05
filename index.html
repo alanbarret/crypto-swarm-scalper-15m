@@ -11,7 +11,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="./css/styles.css?v=27" />
+  <link rel="stylesheet" href="./css/styles.css?v=28" />
 </head>
 <body>
   <div id="app" class="terminal-app">
@@ -72,7 +72,7 @@
 
       <!-- Right Execution Controls -->
       <div class="topbar-right">
-        <label id="auto-scalp-pill" class="swarm-toggle-pill" title="When enabled, EXEC-05 automatically opens LONG/SHORT 15m scalps when Swarm Consensus >= threshold and auto-manages TP/SL exits">
+        <label id="auto-scalp-pill" class="swarm-toggle-pill hidden" title="Managed by 24/7 Cloud Bot">
           <span class="toggle-label">Auto-Scalp Swarm</span>
           <span class="switch" id="auto-scalp-switch">
             <input id="chk-auto-scalp" type="checkbox" />
@@ -485,8 +485,8 @@
             </button>
           </div>
 
-          <!-- 6. Auto-Scalp Consensus Threshold Control -->
-          <div class="exec-block auto-consensus-box">
+          <!-- 6. Auto-Scalp Consensus Threshold Control (hidden; managed by 24/7 Cloud Bot) -->
+          <div class="exec-block auto-consensus-box hidden">
             <div class="block-label-row">
               <label for="slider-auto-threshold">Auto-Scalp Trigger Threshold</label>
               <span id="threshold-readout" class="mono text-cyan">&gt;= 68% Conf</span>
@@ -693,6 +693,6 @@
     <div id="toast-container" class="toast-container" aria-live="polite"></div>
   </div>
 
-  <script type="module" src="./js/app.js?v=27"></script>
+  <script type="module" src="./js/app.js?v=28"></script>
 </body>
 </html>

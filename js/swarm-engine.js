@@ -1376,6 +1376,7 @@ export class PaperExecutionEngine {
         this.state = {
           ...baseDefault,
           ...parsed,
+          autoScalpEnabled: false,
           activePositions: Array.isArray(parsed.activePositions) ? parsed.activePositions : [],
           tradeHistory: Array.isArray(parsed.tradeHistory) ? parsed.tradeHistory : [],
           equityCurve: Array.isArray(parsed.equityCurve) && parsed.equityCurve.length > 0

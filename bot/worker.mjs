@@ -24,8 +24,66 @@ const CFG = {
   slAtrMult: Number(process.env.SL_ATR_MULT || 1.4),
   tpAtrMult: Number(process.env.TP_ATR_MULT || 2.6),
   confidenceThreshold: Number(process.env.CONFIDENCE_THRESHOLD || 74),
-  maxConcurrentPositions: Number(process.env.MAX_CONCURRENT_POSITIONS || 3)
+  maxConcurrentPositions: Number(process.env.MAX_CONCURRENT_POSITIONS || 3),
+  allowedPairs: (process.env.ALLOWED_PAIRS || 'BTCUSDT,ETHUSDT,SOLUSDT,BNBUSDT,XRPUSDT')
+    .split(',')
+    .map((s) => s.trim().toUpperCase())
+    .filter(Boolean),
+  cooldownMinutes: Number(process.env.COOLDOWN_MINUTES || 45),
+  use4hTrendFilter: process.env.USE_4H_TREND_FILTER !== 'false'
 };
+
+function calcEmaLast(values, period) {
+  if (!values || values.length < period) return null;
+  const k = 2 / (period + 1);
+  let ema = values.slice(0, period).reduce((s, v) => s + v, 0) / period;
+  for (let i = period; i < values.length; i++) {
+    ema = values[i] * k + ema * (1 - k);
+  }
+  return ema;
+}
+
+async function fetch4hTrend(symbol, isBybit, bybitEnv) {
+  let closes = [];
+  if (isBybit) {
+    const base = bybitEnv === 'TESTNET' ? 'https://api-testnet.bybit.com' : 'https://api-demo.bybit.com';
+    try {
+      const res = await fetch(`${base}/v5/market/kline?category=linear&symbol=${symbol}&interval=240&limit=65`);
+      if (res.ok) {
+        const json = await res.json();
+        const list = json?.result?.list;
+        if (json?.retCode === 0 && Array.isArray(list) && list.length >= 52) {
+          closes = [...list].reverse().map((k) => Number(k[4]));
+        }
+      }
+    } catch {
+      // Fallback to Binance Vision below
+    }
+  }
+  if (closes.length < 52) {
+    try {
+      const res = await fetch(`https://data-api.binance.vision/api/v3/klines?symbol=${symbol}&interval=4h&limit=65`);
+      if (res.ok) {
+        const raw = await res.json();
+        if (Array.isArray(raw) && raw.length >= 52) {
+          closes = raw.map((k) => Number(k[4]));
+        }
+      }
+    } catch {
+      return { trend: 'NEUTRAL', price: 0, ema21: 0, ema50: 0 };
+    }
+  }
+  if (closes.length < 52) return { trend: 'NEUTRAL', price: 0, ema21: 0, ema50: 0 };
+  const price = closes[closes.length - 1];
+  const ema21 = calcEmaLast(closes, 21);
+  const ema50 = calcEmaLast(closes, 50);
+  const trend = price > ema50 && ema21 > ema50
+    ? 'BULLISH'
+    : price < ema50 && ema21 < ema50
+      ? 'BEARISH'
+      : 'NEUTRAL';
+  return { trend, price, ema21, ema50 };
+}
 
 async function main() {
   const startedAt = new Date().toISOString();

@@ -338,4 +338,28 @@ export class BybitTestBroker {
       orderId: res.orderId || null
     };
   }
+
+  async setTradingStop({ symbol, stopLoss = null, takeProfit = null }) {
+    if (!this.isEnabled()) {
+      throw new Error('Bybit Testnet is not enabled.');
+    }
+    const payload = {
+      category: 'linear',
+      symbol,
+      positionIdx: 0,
+      tpslMode: 'Full'
+    };
+    if (stopLoss && Number(stopLoss) > 0) payload.stopLoss = String(stopLoss);
+    if (takeProfit && Number(takeProfit) > 0) payload.takeProfit = String(takeProfit);
+    try {
+      await this._request('POST', '/v5/position/trading-stop', payload);
+      return { ok: true, symbol, stopLoss: payload.stopLoss, takeProfit: payload.takeProfit };
+    } catch (err) {
+      // 34040 = "not modified" (stopLoss already set to this price)
+      if (String(err.message).includes('34040')) {
+        return { ok: true, unchanged: true, symbol };
+      }
+      throw err;
+    }
+  }
 }

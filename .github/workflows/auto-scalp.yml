@@ -44,13 +44,13 @@ jobs:
           BYBIT_ENV: ${{ vars.BYBIT_ENV || 'TESTNET' }}
           BYBIT_API_KEY: ${{ secrets.BYBIT_API_KEY }}
           BYBIT_API_SECRET: ${{ secrets.BYBIT_API_SECRET }}
-          MARGIN_PCT: '0.25'
+          MARGIN_PCT: '0.20'
           LEVERAGE: '10'
-          SL_ATR_MULT: '1.4'
-          TP_ATR_MULT: '2.6'
-          CONFIDENCE_THRESHOLD: '74'
-          MAX_CONCURRENT_POSITIONS: '3'
+          SL_ATR_MULT: '1.6'
+          TP_ATR_MULT: '2.2'
+          CONFIDENCE_THRESHOLD: '72'
+          MAX_CONCURRENT_POSITIONS: '2'
           ALLOWED_PAIRS: 'BTCUSDT,ETHUSDT,SOLUSDT,BNBUSDT,XRPUSDT'
           COOLDOWN_MINUTES: '45'
-          USE_4H_TREND_FILTER: 'true'
+          USE_1H_TREND_FILTER: 'true'
         run: node bot/worker.mjs

@@ -18,19 +18,19 @@ const CFG = {
   bybitKey: (process.env.BYBIT_API_KEY || '').trim(),
   bybitSecret: (process.env.BYBIT_API_SECRET || '').trim(),
   dryRun: process.env.DRY_RUN === 'true',
-  marginPct: Number(process.env.MARGIN_PCT || 0.25),
+  marginPct: Number(process.env.MARGIN_PCT || 0.20),
   marginUsdtFixed: process.env.MARGIN_USDT ? Number(process.env.MARGIN_USDT) : null,
-  leverage: Number(process.env.LEVERAGE || 5),
-  slAtrMult: Number(process.env.SL_ATR_MULT || 1.4),
-  tpAtrMult: Number(process.env.TP_ATR_MULT || 2.6),
-  confidenceThreshold: Number(process.env.CONFIDENCE_THRESHOLD || 74),
-  maxConcurrentPositions: Number(process.env.MAX_CONCURRENT_POSITIONS || 3),
+  leverage: Number(process.env.LEVERAGE || 10),
+  slAtrMult: Number(process.env.SL_ATR_MULT || 1.6),
+  tpAtrMult: Number(process.env.TP_ATR_MULT || 2.2),
+  confidenceThreshold: Number(process.env.CONFIDENCE_THRESHOLD || 72),
+  maxConcurrentPositions: Number(process.env.MAX_CONCURRENT_POSITIONS || 2),
   allowedPairs: (process.env.ALLOWED_PAIRS || 'BTCUSDT,ETHUSDT,SOLUSDT,BNBUSDT,XRPUSDT')
     .split(',')
     .map((s) => s.trim().toUpperCase())
     .filter(Boolean),
   cooldownMinutes: Number(process.env.COOLDOWN_MINUTES || 45),
-  use4hTrendFilter: process.env.USE_4H_TREND_FILTER !== 'false'
+  use1hTrendFilter: process.env.USE_1H_TREND_FILTER !== 'false'
 };
 
 function calcEmaLast(values, period) {
@@ -43,12 +43,12 @@ function calcEmaLast(values, period) {
   return ema;
 }
 
-async function fetch4hTrend(symbol, isBybit, bybitEnv) {
+async function fetch1hTrend(symbol, isBybit, bybitEnv) {
   let closes = [];
   if (isBybit) {
     const base = bybitEnv === 'TESTNET' ? 'https://api-testnet.bybit.com' : 'https://api-demo.bybit.com';
     try {
-      const res = await fetch(`${base}/v5/market/kline?category=linear&symbol=${symbol}&interval=240&limit=65`);
+      const res = await fetch(`${base}/v5/market/kline?category=linear&symbol=${symbol}&interval=60&limit=65`);
       if (res.ok) {
         const json = await res.json();
         const list = json?.result?.list;
@@ -62,7 +62,7 @@ async function fetch4hTrend(symbol, isBybit, bybitEnv) {
   }
   if (closes.length < 52) {
     try {
-      const res = await fetch(`https://data-api.binance.vision/api/v3/klines?symbol=${symbol}&interval=4h&limit=65`);
+      const res = await fetch(`https://data-api.binance.vision/api/v3/klines?symbol=${symbol}&interval=1h&limit=65`);
       if (res.ok) {
         const raw = await res.json();
         if (Array.isArray(raw) && raw.length >= 52) {
@@ -203,11 +203,36 @@ async function main() {
     const slDist = atr * CFG.slAtrMult;
     const tpPrice = pos.tpPrice || (side === 'LONG' ? entryPrice + tpDist : entryPrice - tpDist);
     let slPrice = pos.slPrice || (side === 'LONG' ? entryPrice - slDist : entryPrice + slDist);
+    const priceDec = entryPrice >= 1000 ? 2 : entryPrice >= 10 ? 3 : entryPrice >= 1 ? 4 : 5;
 
-    if (side === 'LONG' && currentPrice >= entryPrice + tpDist * 0.75) {
-      slPrice = Math.max(slPrice, entryPrice * 1.001);
-    } else if (side === 'SHORT' && currentPrice <= entryPrice - tpDist * 0.75) {
-      slPrice = Math.min(slPrice, entryPrice * 0.999);
+    // Move real Stop-Loss on Bybit to fee-covered breakeven (+0.15%) once price hits 50% of TP
+    const actualTpDist = Math.abs(tpPrice - entryPrice);
+    if (side === 'LONG' && currentPrice >= entryPrice + actualTpDist * 0.50) {
+      const beSl = Number((entryPrice * 1.0015).toFixed(priceDec));
+      if (beSl > slPrice) {
+        slPrice = beSl;
+        if (isBybit) {
+          try {
+            await broker.setTradingStop({ symbol: sym, stopLoss: beSl });
+            console.log(`   [BE_TRAIL] Moved Bybit SL for LONG ${sym} to breakeven $${beSl}`);
+          } catch (err) {
+            console.log(`   [BE_TRAIL_ERR] ${sym}: ${err.message}`);
+          }
+        }
+      }
+    } else if (side === 'SHORT' && currentPrice <= entryPrice - actualTpDist * 0.50) {
+      const beSl = Number((entryPrice * 0.9985).toFixed(priceDec));
+      if (beSl < slPrice) {
+        slPrice = beSl;
+        if (isBybit) {
+          try {
+            await broker.setTradingStop({ symbol: sym, stopLoss: beSl });
+            console.log(`   [BE_TRAIL] Moved Bybit SL for SHORT ${sym} to breakeven $${beSl}`);
+          } catch (err) {
+            console.log(`   [BE_TRAIL_ERR] ${sym}: ${err.message}`);
+          }
+        }
+      }
     }
 
     const pnl = Number(pos.unrealized_pl || 0);
@@ -253,23 +278,23 @@ async function main() {
     }
   }
 
-  // Fetch 4H trend for BTCUSDT + allowed pairs when enabled
+  // Fetch 1H trend for BTCUSDT + allowed pairs when enabled
   const allowedSet = new Set(CFG.allowedPairs);
-  const trend4hByPair = {};
-  if (CFG.use4hTrendFilter) {
+  const trend1hByPair = {};
+  if (CFG.use1hTrendFilter) {
     const symsToCheck = Array.from(new Set(['BTCUSDT', ...CFG.allowedPairs]));
     await Promise.all(
       symsToCheck.map(async (s) => {
-        trend4hByPair[s] = await fetch4hTrend(s, isBybit, CFG.bybitEnv);
+        trend1hByPair[s] = await fetch1hTrend(s, isBybit, CFG.bybitEnv);
       })
     );
-    const btc4h = trend4hByPair.BTCUSDT;
+    const btc1h = trend1hByPair.BTCUSDT;
     console.log(
-      `\n4H Regime Filter | BTCUSDT: ${btc4h?.trend || 'NEUTRAL'} (Price $${btc4h?.price?.toFixed(1) || 0} vs EMA50 $${btc4h?.ema50?.toFixed(1) || 0})`
+      `\n1H Regime Filter | BTCUSDT: ${btc1h?.trend || 'NEUTRAL'} (Price $${btc1h?.price?.toFixed(1) || 0} vs EMA50 $${btc1h?.ema50?.toFixed(1) || 0})`
     );
   }
 
-  const btc4hTrend = trend4hByPair.BTCUSDT?.trend || 'NEUTRAL';
+  const btc1hTrend = trend1hByPair.BTCUSDT?.trend || 'NEUTRAL';
 
   const candidates = Object.values(reports)
     .filter((r) => {
@@ -285,20 +310,31 @@ async function main() {
       if (!r.agentsAligned) return false;
       if (openSymbols.has(r.symbol)) return false;
 
+      // 15m RSI extreme guard: don't chase exhausted bottoms/tops
+      const rsi15 = feed.analysesByPair[r.symbol]?.rsi;
+      if (r.action === 'SHORT' && typeof rsi15 === 'number' && rsi15 < 32) {
+        console.log(`   [RSI_GUARD] Blocked exhausted SHORT ${r.symbol} (15m RSI ${rsi15.toFixed(1)} < 32)`);
+        return false;
+      }
+      if (r.action === 'LONG' && typeof rsi15 === 'number' && rsi15 > 68) {
+        console.log(`   [RSI_GUARD] Blocked overbought LONG ${r.symbol} (15m RSI ${rsi15.toFixed(1)} > 68)`);
+        return false;
+      }
+
       if (cooledDownSymbols.has(r.symbol)) {
         const minsAgo = Math.round((nowMs - cooledDownSymbols.get(r.symbol)) / 60000);
         console.log(`   [COOLDOWN] Skipping ${r.symbol} ${r.action} (stopped out ${minsAgo}m ago < ${CFG.cooldownMinutes}m)`);
         return false;
       }
 
-      if (CFG.use4hTrendFilter) {
-        const pair4h = trend4hByPair[r.symbol]?.trend || 'NEUTRAL';
-        if (r.action === 'LONG' && (pair4h === 'BEARISH' || btc4hTrend === 'BEARISH')) {
-          console.log(`   [4H_FILTER] Blocked counter-trend LONG ${r.symbol} (Pair 4H: ${pair4h}, BTC 4H: ${btc4hTrend})`);
+      if (CFG.use1hTrendFilter) {
+        const pair1h = trend1hByPair[r.symbol]?.trend || 'NEUTRAL';
+        if (r.action === 'LONG' && (pair1h === 'BEARISH' || btc1hTrend === 'BEARISH')) {
+          console.log(`   [1H_FILTER] Blocked counter-trend LONG ${r.symbol} (Pair 1H: ${pair1h}, BTC 1H: ${btc1hTrend})`);
           return false;
         }
-        if (r.action === 'SHORT' && (pair4h === 'BULLISH' || btc4hTrend === 'BULLISH')) {
-          console.log(`   [4H_FILTER] Blocked counter-trend SHORT ${r.symbol} (Pair 4H: ${pair4h}, BTC 4H: ${btc4hTrend})`);
+        if (r.action === 'SHORT' && (pair1h === 'BULLISH' || btc1hTrend === 'BULLISH')) {
+          console.log(`   [1H_FILTER] Blocked counter-trend SHORT ${r.symbol} (Pair 1H: ${pair1h}, BTC 1H: ${btc1hTrend})`);
           return false;
         }
       }

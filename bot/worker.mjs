@@ -205,9 +205,9 @@ async function main() {
     let slPrice = pos.slPrice || (side === 'LONG' ? entryPrice - slDist : entryPrice + slDist);
     const priceDec = entryPrice >= 1000 ? 2 : entryPrice >= 10 ? 3 : entryPrice >= 1 ? 4 : 5;
 
-    // Move real Stop-Loss on Bybit to fee-covered breakeven (+0.15%) once price hits 50% of TP
+    // Move real Stop-Loss on Bybit to fee-covered breakeven (+0.15%) once price hits 70% of TP
     const actualTpDist = Math.abs(tpPrice - entryPrice);
-    if (side === 'LONG' && currentPrice >= entryPrice + actualTpDist * 0.50) {
+    if (side === 'LONG' && currentPrice >= entryPrice + actualTpDist * 0.70) {
       const beSl = Number((entryPrice * 1.0015).toFixed(priceDec));
       if (beSl > slPrice) {
         slPrice = beSl;
@@ -220,7 +220,7 @@ async function main() {
           }
         }
       }
-    } else if (side === 'SHORT' && currentPrice <= entryPrice - actualTpDist * 0.50) {
+    } else if (side === 'SHORT' && currentPrice <= entryPrice - actualTpDist * 0.70) {
       const beSl = Number((entryPrice * 0.9985).toFixed(priceDec));
       if (beSl < slPrice) {
         slPrice = beSl;

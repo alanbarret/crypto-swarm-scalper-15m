@@ -5,7 +5,7 @@
  *  - BROKER=BYBIT  (api-testnet.bybit.com / api-demo.bybit.com, Linear Perps LONG & SHORT + Leverage)
  */
 
-import { SUPPORTED_PAIRS, MarketFeed } from '../js/market-feed.js';
+import { SUPPORTED_PAIRS, MarketFeed, INDICATORS } from '../js/market-feed.js';
 import { SwarmEngine } from '../js/swarm-engine.js';
 import { AlpacaPaperBroker } from '../js/alpaca-broker.js';
 import { BybitTestBroker } from '../js/bybit-broker.js';
@@ -21,8 +21,9 @@ const CFG = {
   marginPct: Number(process.env.MARGIN_PCT || 0.20),
   marginUsdtFixed: process.env.MARGIN_USDT ? Number(process.env.MARGIN_USDT) : null,
   leverage: Number(process.env.LEVERAGE || 10),
-  slAtrMult: Number(process.env.SL_ATR_MULT || 1.6),
-  tpAtrMult: Number(process.env.TP_ATR_MULT || 2.2),
+  slAtrMult: Number(process.env.SL_ATR_MULT || 1.8),
+  tpAtrMult: Number(process.env.TP_ATR_MULT || 3.0),
+  beTriggerPct: Number(process.env.BE_TRIGGER_PCT || 0.85),
   confidenceThreshold: Number(process.env.CONFIDENCE_THRESHOLD || 72),
   maxConcurrentPositions: Number(process.env.MAX_CONCURRENT_POSITIONS || 2),
   allowedPairs: (process.env.ALLOWED_PAIRS || 'BTCUSDT,ETHUSDT,SOLUSDT,BNBUSDT,XRPUSDT')
@@ -30,7 +31,12 @@ const CFG = {
     .map((s) => s.trim().toUpperCase())
     .filter(Boolean),
   cooldownMinutes: Number(process.env.COOLDOWN_MINUTES || 45),
-  use1hTrendFilter: process.env.USE_1H_TREND_FILTER !== 'false'
+  use1hTrendFilter: process.env.USE_1H_TREND_FILTER !== 'false',
+  min1hAdx: Number(process.env.MIN_1H_ADX || 22),
+  minAtrPct: Number(process.env.MIN_ATR_PCT || 0.30),
+  useMakerOrders: process.env.USE_MAKER_ORDERS !== 'false',
+  confirmedCloseOnly: process.env.CONFIRMED_CLOSE_ONLY !== 'false',
+  forceEntryWindow: process.env.FORCE_ENTRY_WINDOW === 'true'
 };
 
 function calcEmaLast(values, period) {
@@ -43,46 +49,101 @@ function calcEmaLast(values, period) {
   return ema;
 }
 
+function calcAdxLast(candles, period = 14) {
+  const n = candles?.length || 0;
+  if (n < period * 2 + 2) return 0;
+  const tr = new Array(n).fill(0);
+  const plusDM = new Array(n).fill(0);
+  const minusDM = new Array(n).fill(0);
+  for (let i = 1; i < n; i++) {
+    const up = candles[i].high - candles[i - 1].high;
+    const dn = candles[i - 1].low - candles[i].low;
+    plusDM[i] = up > dn && up > 0 ? up : 0;
+    minusDM[i] = dn > up && dn > 0 ? dn : 0;
+    tr[i] = Math.max(
+      candles[i].high - candles[i].low,
+      Math.abs(candles[i].high - candles[i - 1].close),
+      Math.abs(candles[i].low - candles[i - 1].close)
+    );
+  }
+  let sTr = 0, sPlus = 0, sMinus = 0;
+  for (let i = 1; i <= period; i++) {
+    sTr += tr[i];
+    sPlus += plusDM[i];
+    sMinus += minusDM[i];
+  }
+  const dx = new Array(n).fill(0);
+  for (let i = period; i < n; i++) {
+    if (i > period) {
+      sTr = sTr - sTr / period + tr[i];
+      sPlus = sPlus - sPlus / period + plusDM[i];
+      sMinus = sMinus - sMinus / period + minusDM[i];
+    }
+    const pdi = sTr > 0 ? (100 * sPlus) / sTr : 0;
+    const mdi = sTr > 0 ? (100 * sMinus) / sTr : 0;
+    dx[i] = pdi + mdi > 0 ? (100 * Math.abs(pdi - mdi)) / (pdi + mdi) : 0;
+  }
+  let adxVal = 0;
+  for (let i = period; i < period * 2; i++) adxVal += dx[i];
+  adxVal /= period;
+  for (let i = period * 2; i < n; i++) {
+    adxVal = (adxVal * (period - 1) + dx[i]) / period;
+  }
+  return adxVal;
+}
+
 async function fetch1hTrend(symbol, isBybit, bybitEnv) {
-  let closes = [];
+  let candles = [];
   if (isBybit) {
     const base = bybitEnv === 'TESTNET' ? 'https://api-testnet.bybit.com' : 'https://api-demo.bybit.com';
     try {
-      const res = await fetch(`${base}/v5/market/kline?category=linear&symbol=${symbol}&interval=60&limit=65`);
+      const res = await fetch(`${base}/v5/market/kline?category=linear&symbol=${symbol}&interval=60&limit=80`);
       if (res.ok) {
         const json = await res.json();
         const list = json?.result?.list;
         if (json?.retCode === 0 && Array.isArray(list) && list.length >= 52) {
-          closes = [...list].reverse().map((k) => Number(k[4]));
+          // Reverse to chronological and drop the forming unclosed 1H candle for stable regime/ADX
+          const ordered = [...list].reverse();
+          candles = ordered.slice(0, -1).map((k) => ({
+            high: Number(k[2]),
+            low: Number(k[3]),
+            close: Number(k[4])
+          }));
         }
       }
     } catch {
       // Fallback to Binance Vision below
     }
   }
-  if (closes.length < 52) {
+  if (candles.length < 52) {
     try {
-      const res = await fetch(`https://data-api.binance.vision/api/v3/klines?symbol=${symbol}&interval=1h&limit=65`);
+      const res = await fetch(`https://data-api.binance.vision/api/v3/klines?symbol=${symbol}&interval=1h&limit=80`);
       if (res.ok) {
         const raw = await res.json();
         if (Array.isArray(raw) && raw.length >= 52) {
-          closes = raw.map((k) => Number(k[4]));
+          candles = raw.slice(0, -1).map((k) => ({
+            high: Number(k[2]),
+            low: Number(k[3]),
+            close: Number(k[4])
+          }));
         }
       }
     } catch {
-      return { trend: 'NEUTRAL', price: 0, ema21: 0, ema50: 0 };
+      return { trend: 'NEUTRAL', adx: 0, price: 0, ema21: 0, ema50: 0 };
     }
   }
-  if (closes.length < 52) return { trend: 'NEUTRAL', price: 0, ema21: 0, ema50: 0 };
+  if (candles.length < 52) return { trend: 'NEUTRAL', adx: 0, price: 0, ema21: 0, ema50: 0 };
+  const closes = candles.map((c) => c.close);
   const price = closes[closes.length - 1];
   const ema21 = calcEmaLast(closes, 21);
   const ema50 = calcEmaLast(closes, 50);
+  const adx = calcAdxLast(candles, 14);
   const trend = price > ema50 && ema21 > ema50
     ? 'BULLISH'
     : price < ema50 && ema21 < ema50
       ? 'BEARISH'
       : 'NEUTRAL';
-  return { trend, price, ema21, ema50 };
+  return { trend, adx, price, ema21, ema50 };
 }
 
 async function main() {
@@ -117,21 +178,31 @@ async function main() {
   }
   console.log(`Market Feed: ${feed.connectionMode} (${feed.statusDetail})`);
 
-  // 2. Initialize SwarmEngine & evaluate all 8 pairs
+  // 2. Build confirmed closed-candle 15m analyses for signal generation (no mid-candle wick fakeouts)
+  const signalAnalysesByPair = {};
+  for (const sym of SUPPORTED_PAIRS) {
+    const allCandles = feed.candlesByPair[sym] || [];
+    const closedCandles = CFG.confirmedCloseOnly && allCandles.length > 30 && !allCandles[allCandles.length - 1].isClosed
+      ? allCandles.slice(0, -1)
+      : allCandles;
+    signalAnalysesByPair[sym] = INDICATORS.analyzePair(sym, closedCandles, feed.tickerStatsByPair[sym] || {});
+  }
+
+  // Initialize SwarmEngine & evaluate all 8 pairs on confirmed 15m candles
   const swarm = new SwarmEngine({
     leverage: CFG.leverage,
     slAtrMult: CFG.slAtrMult,
     tpAtrMult: CFG.tpAtrMult,
     consensusThreshold: CFG.confidenceThreshold
   });
-  const reports = swarm.evaluateAllPairs(feed.analysesByPair);
+  const reports = swarm.evaluateAllPairs(signalAnalysesByPair);
 
-  console.log('\n--- 15m Swarm Scan (8 Pairs) ---');
+  console.log(`\n--- 15m Swarm Scan (${CFG.confirmedCloseOnly ? 'Confirmed Closed Bar' : 'Live Forming Bar'}) ---`);
   for (const sym of SUPPORTED_PAIRS) {
     const r = reports[sym];
     if (!r) continue;
     const veto = r.riskPlan?.veto ? ` [VETO: ${r.riskPlan.vetoReason}]` : '';
-    const atrPct = feed.analysesByPair[sym]?.atrPct ?? 0;
+    const atrPct = signalAnalysesByPair[sym]?.atrPct ?? 0;
     console.log(
       `${sym.padEnd(9)} | $${String(r.price).padEnd(10)} | ${r.action.padEnd(5)} | Conf ${String(r.confidence).padStart(2)}% | Aligned:${String(r.agentsAligned).padEnd(5)} | ATR ${atrPct.toFixed(2)}%${veto}`
     );
@@ -205,9 +276,9 @@ async function main() {
     let slPrice = pos.slPrice || (side === 'LONG' ? entryPrice - slDist : entryPrice + slDist);
     const priceDec = entryPrice >= 1000 ? 2 : entryPrice >= 10 ? 3 : entryPrice >= 1 ? 4 : 5;
 
-    // Move real Stop-Loss on Bybit to fee-covered breakeven (+0.15%) once price hits 70% of TP
+    // Move real Stop-Loss on Bybit to fee-covered breakeven (+0.15%) once price hits 85% of TP
     const actualTpDist = Math.abs(tpPrice - entryPrice);
-    if (side === 'LONG' && currentPrice >= entryPrice + actualTpDist * 0.70) {
+    if (side === 'LONG' && currentPrice >= entryPrice + actualTpDist * CFG.beTriggerPct) {
       const beSl = Number((entryPrice * 1.0015).toFixed(priceDec));
       if (beSl > slPrice) {
         slPrice = beSl;
@@ -220,7 +291,7 @@ async function main() {
           }
         }
       }
-    } else if (side === 'SHORT' && currentPrice <= entryPrice - actualTpDist * 0.70) {
+    } else if (side === 'SHORT' && currentPrice <= entryPrice - actualTpDist * CFG.beTriggerPct) {
       const beSl = Number((entryPrice * 0.9985).toFixed(priceDec));
       if (beSl < slPrice) {
         slPrice = beSl;
@@ -257,7 +328,22 @@ async function main() {
     }
   }
 
-  // 5. Open highest-conviction setup if slots & buying power allow
+  // 4b. Clean up stale unfilled Post-Only Maker limit orders (>12m old) on Bybit
+  if (isBybit && typeof broker.cancelStaleOrders === 'function') {
+    const { activePendingSymbols, canceledCount } = await broker.cancelStaleOrders(12 * 60 * 1000);
+    if (canceledCount > 0) {
+      console.log(`   [MAKER_CLEANUP] Canceled ${canceledCount} stale unfilled limit order(s).`);
+    }
+    for (const sym of activePendingSymbols) openSymbols.add(sym);
+  }
+
+  // 5. Open highest-conviction setup if slots, candle-close window & buying power allow
+  const minsInto15mBar = new Date().getUTCMinutes() % 15;
+  if (CFG.confirmedCloseOnly && !CFG.forceEntryWindow && minsInto15mBar >= 5) {
+    console.log(`\n[CLOSE_WINDOW] Mid-candle run (+${minsInto15mBar}m into 15m bar). Open positions checked; waiting for next 15m close (:00/:15/:30/:45) for new entries.`);
+    process.exit(0);
+  }
+
   if (openSymbols.size >= CFG.maxConcurrentPositions) {
     console.log(`\nMax concurrent positions reached (${openSymbols.size}/${CFG.maxConcurrentPositions}). No new entries.`);
     process.exit(0);
@@ -278,10 +364,10 @@ async function main() {
     }
   }
 
-  // Fetch 1H trend for BTCUSDT + allowed pairs when enabled
+  // Fetch 1H trend + ADX(14) for BTCUSDT + allowed pairs when enabled
   const allowedSet = new Set(CFG.allowedPairs);
   const trend1hByPair = {};
-  if (CFG.use1hTrendFilter) {
+  if (CFG.use1hTrendFilter || CFG.min1hAdx > 0) {
     const symsToCheck = Array.from(new Set(['BTCUSDT', ...CFG.allowedPairs]));
     await Promise.all(
       symsToCheck.map(async (s) => {
@@ -290,7 +376,7 @@ async function main() {
     );
     const btc1h = trend1hByPair.BTCUSDT;
     console.log(
-      `\n1H Regime Filter | BTCUSDT: ${btc1h?.trend || 'NEUTRAL'} (Price $${btc1h?.price?.toFixed(1) || 0} vs EMA50 $${btc1h?.ema50?.toFixed(1) || 0})`
+      `\n1H Regime Filter | BTCUSDT: ${btc1h?.trend || 'NEUTRAL'} | ADX(14): ${(btc1h?.adx || 0).toFixed(1)} (Price $${btc1h?.price?.toFixed(1) || 0} vs EMA50 $${btc1h?.ema50?.toFixed(1) || 0})`
     );
   }
 
@@ -310,8 +396,15 @@ async function main() {
       if (!r.agentsAligned) return false;
       if (openSymbols.has(r.symbol)) return false;
 
+      // 15m ATR% volatility floor: skip dead low-volatility sessions where swings can't clear fees
+      const atrPct15 = signalAnalysesByPair[r.symbol]?.atrPct ?? 0;
+      if (CFG.minAtrPct > 0 && atrPct15 < CFG.minAtrPct) {
+        console.log(`   [ATR_FLOOR] Skipped low-vol ${r.symbol} ${r.action} (15m ATR ${atrPct15.toFixed(2)}% < ${CFG.minAtrPct.toFixed(2)}%)`);
+        return false;
+      }
+
       // 15m RSI extreme guard: don't chase exhausted bottoms/tops
-      const rsi15 = feed.analysesByPair[r.symbol]?.rsi;
+      const rsi15 = signalAnalysesByPair[r.symbol]?.rsi;
       if (r.action === 'SHORT' && typeof rsi15 === 'number' && rsi15 < 32) {
         console.log(`   [RSI_GUARD] Blocked exhausted SHORT ${r.symbol} (15m RSI ${rsi15.toFixed(1)} < 32)`);
         return false;
@@ -327,8 +420,14 @@ async function main() {
         return false;
       }
 
+      const pair1hInfo = trend1hByPair[r.symbol];
+      if (CFG.min1hAdx > 0 && pair1hInfo && pair1hInfo.adx < CFG.min1hAdx) {
+        console.log(`   [ADX_CHOP] Blocked choppy ${r.symbol} ${r.action} (1H ADX ${pair1hInfo.adx.toFixed(1)} < ${CFG.min1hAdx})`);
+        return false;
+      }
+
       if (CFG.use1hTrendFilter) {
-        const pair1h = trend1hByPair[r.symbol]?.trend || 'NEUTRAL';
+        const pair1h = pair1hInfo?.trend || 'NEUTRAL';
         if (r.action === 'LONG' && (pair1h === 'BEARISH' || btc1hTrend === 'BEARISH')) {
           console.log(`   [1H_FILTER] Blocked counter-trend LONG ${r.symbol} (Pair 1H: ${pair1h}, BTC 1H: ${btc1hTrend})`);
           return false;
@@ -357,7 +456,7 @@ async function main() {
   }
 
   console.log(
-    `\n-> Opening ${best.action} ${best.symbol} on ${CFG.broker} | Conf ${best.confidence}% | Notional $${notionalUsd.toFixed(2)} (${CFG.leverage}x)...`
+    `\n-> Opening ${best.action} ${best.symbol} on ${CFG.broker} (${isBybit && CFG.useMakerOrders ? 'PostOnly Maker' : 'Market'}) | Conf ${best.confidence}% | Notional $${notionalUsd.toFixed(2)} (${CFG.leverage}x)...`
   );
   const order = await broker.submitOrder({
     symbol: best.symbol,
@@ -367,10 +466,11 @@ async function main() {
     leverage: CFG.leverage,
     tpPrice: best.riskPlan.tpPrice,
     slPrice: best.riskPlan.slPrice,
+    useMaker: isBybit && CFG.useMakerOrders,
     clientOrderId: `gha_${best.symbol}_${Date.now()}`
   });
   console.log(
-    `   Submitted ${order.symbol} | Order ID: ${order.orderId} | Status: ${order.status} | Price: $${order.filledAvgPrice || best.price}`
+    `   Submitted ${order.symbol} [${order.orderType || 'Market'}] | Order ID: ${order.orderId} | Status: ${order.status} | Price: $${order.filledAvgPrice || best.price}`
   );
   process.exit(0);
 }

@@ -254,19 +254,55 @@ export class BybitTestBroker {
     }
   }
 
-  async _getBybitLastPrice(symbol, fallbackPrice) {
+  async _getBybitTickerPrices(symbol, fallbackPrice) {
+    const fb = Number(fallbackPrice || 0);
     try {
       const res = await fetch(`${this.getBaseUrl()}/v5/market/tickers?category=linear&symbol=${symbol}`);
       const json = await res.json();
-      const p = Number(json?.result?.list?.[0]?.lastPrice || 0);
-      if (p > 0) return p;
+      const t = json?.result?.list?.[0];
+      const lastPrice = Number(t?.lastPrice || 0) || fb;
+      const bid1Price = Number(t?.bid1Price || 0) || lastPrice;
+      const ask1Price = Number(t?.ask1Price || 0) || lastPrice;
+      if (lastPrice > 0) return { lastPrice, bid1Price, ask1Price };
     } catch {
       // Fallback to provided price
     }
-    return Number(fallbackPrice || 0);
+    return { lastPrice: fb, bid1Price: fb, ask1Price: fb };
   }
 
-  async submitOrder({ symbol, side, notionalUsd, currentPrice, leverage = 5, tpPrice = null, slPrice = null, clientOrderId }) {
+  async cancelStaleOrders(maxAgeMs = 12 * 60 * 1000) {
+    if (!this.isEnabled()) return { activePendingSymbols: new Set(), canceledCount: 0 };
+    const activePendingSymbols = new Set();
+    let canceledCount = 0;
+    try {
+      const res = await this._request('GET', '/v5/order/realtime', { category: 'linear', settleCoin: 'USDT' });
+      const orders = res?.list || [];
+      const now = Date.now();
+      for (const ord of orders) {
+        if (ord.reduceOnly) continue; // Never cancel TP/SL or reduce-only orders
+        const createdMs = Number(ord.createdTime || 0);
+        if (createdMs > 0 && now - createdMs >= maxAgeMs) {
+          try {
+            await this._request('POST', '/v5/order/cancel', {
+              category: 'linear',
+              symbol: ord.symbol,
+              orderId: ord.orderId
+            });
+            canceledCount++;
+          } catch {
+            // Order may have just filled
+          }
+        } else if (ord.symbol) {
+          activePendingSymbols.add(ord.symbol);
+        }
+      }
+    } catch {
+      // Non-fatal; continue worker run
+    }
+    return { activePendingSymbols, canceledCount };
+  }
+
+  async submitOrder({ symbol, side, notionalUsd, currentPrice, leverage = 5, tpPrice = null, slPrice = null, clientOrderId, useMaker = false }) {
     if (!this.isEnabled()) {
       throw new Error('Bybit Testnet is not enabled.');
     }
@@ -275,29 +311,32 @@ export class BybitTestBroker {
     }
 
     await this.setLeverage(symbol, leverage);
-    const [filter, bybitPrice] = await Promise.all([
+    const [filter, book] = await Promise.all([
       this._ensureQtyFilter(symbol),
-      this._getBybitLastPrice(symbol, currentPrice)
+      this._getBybitTickerPrices(symbol, currentPrice)
     ]);
-    const qtyStr = this._formatQty(Number(notionalUsd) / bybitPrice, filter);
+    const bybitPrice = book.lastPrice;
+    const priceDecimals = bybitPrice >= 1000 ? 2 : bybitPrice >= 10 ? 3 : bybitPrice >= 1 ? 4 : 5;
+    const entryAnchor = useMaker
+      ? (side === 'SHORT' ? book.ask1Price : book.bid1Price)
+      : bybitPrice;
+    const qtyStr = this._formatQty(Number(notionalUsd) / entryAnchor, filter);
 
     const refPrice = Number(currentPrice);
     const tpPct = tpPrice && refPrice > 0 ? Math.max(0.002, Math.abs(Number(tpPrice) - refPrice) / refPrice) : 0.008;
     const slPct = slPrice && refPrice > 0 ? Math.max(0.002, Math.abs(Number(slPrice) - refPrice) / refPrice) : 0.0045;
-    const priceDecimals = bybitPrice >= 1000 ? 2 : bybitPrice >= 10 ? 3 : bybitPrice >= 1 ? 4 : 5;
 
     const adjTp = side === 'SHORT'
-      ? (bybitPrice * (1 - tpPct)).toFixed(priceDecimals)
-      : (bybitPrice * (1 + tpPct)).toFixed(priceDecimals);
+      ? (entryAnchor * (1 - tpPct)).toFixed(priceDecimals)
+      : (entryAnchor * (1 + tpPct)).toFixed(priceDecimals);
     const adjSl = side === 'SHORT'
-      ? (bybitPrice * (1 + slPct)).toFixed(priceDecimals)
-      : (bybitPrice * (1 - slPct)).toFixed(priceDecimals);
+      ? (entryAnchor * (1 + slPct)).toFixed(priceDecimals)
+      : (entryAnchor * (1 - slPct)).toFixed(priceDecimals);
 
-    const payload = {
+    const basePayload = {
       category: 'linear',
       symbol,
       side: side === 'SHORT' ? 'Sell' : 'Buy',
-      orderType: 'Market',
       qty: qtyStr,
       takeProfit: adjTp,
       stopLoss: adjSl,
@@ -305,12 +344,44 @@ export class BybitTestBroker {
       orderLinkId: String(clientOrderId || `byb_${Date.now()}`).slice(0, 36)
     };
 
-    const res = await this._request('POST', '/v5/order/create', payload);
+    if (useMaker) {
+      const limitPayload = {
+        ...basePayload,
+        orderType: 'Limit',
+        price: entryAnchor.toFixed(priceDecimals),
+        timeInForce: 'PostOnly'
+      };
+      try {
+        const res = await this._request('POST', '/v5/order/create', limitPayload);
+        return {
+          ok: true,
+          orderId: res.orderId,
+          symbol,
+          side,
+          orderType: 'Limit(PostOnly)',
+          qty: Number(qtyStr),
+          notional: Number(notionalUsd),
+          filledAvgPrice: entryAnchor,
+          status: 'Submitted_Maker'
+        };
+      } catch (err) {
+        // Fallback to Market if PostOnly crosses spread or is rejected
+        console.warn(`[Bybit] PostOnly Limit failed for ${symbol} (${err.message}), falling back to Market.`);
+      }
+    }
+
+    const marketPayload = {
+      ...basePayload,
+      orderType: 'Market',
+      orderLinkId: String(`${clientOrderId || `byb_${Date.now()}`}_m`).slice(0, 36)
+    };
+    const res = await this._request('POST', '/v5/order/create', marketPayload);
     return {
       ok: true,
       orderId: res.orderId,
       symbol,
       side,
+      orderType: 'Market',
       qty: Number(qtyStr),
       notional: Number(notionalUsd),
       filledAvgPrice: bybitPrice,

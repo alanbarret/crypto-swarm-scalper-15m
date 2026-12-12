@@ -30,8 +30,10 @@ const CFG = {
     .split(',')
     .map((s) => s.trim().toUpperCase())
     .filter(Boolean),
-  cooldownMinutes: Number(process.env.COOLDOWN_MINUTES || 45),
+  cooldownMinutes: Number(process.env.COOLDOWN_MINUTES || 90),
   use1hTrendFilter: process.env.USE_1H_TREND_FILTER !== 'false',
+  strict1hAlignment: process.env.STRICT_1H_ALIGNMENT !== 'false',
+  maxEma21Atr: Number(process.env.MAX_EMA21_ATR || 2.2),
   min1hAdx: Number(process.env.MIN_1H_ADX || 22),
   minAtrPct: Number(process.env.MIN_ATR_PCT || 0.30),
   useMakerOrders: process.env.USE_MAKER_ORDERS !== 'false',
@@ -404,7 +406,8 @@ async function main() {
       }
 
       // 15m RSI extreme guard: don't chase exhausted bottoms/tops
-      const rsi15 = signalAnalysesByPair[r.symbol]?.rsi;
+      const sigAnalysis = signalAnalysesByPair[r.symbol];
+      const rsi15 = sigAnalysis?.rsi;
       if (r.action === 'SHORT' && typeof rsi15 === 'number' && rsi15 < 32) {
         console.log(`   [RSI_GUARD] Blocked exhausted SHORT ${r.symbol} (15m RSI ${rsi15.toFixed(1)} < 32)`);
         return false;
@@ -412,6 +415,17 @@ async function main() {
       if (r.action === 'LONG' && typeof rsi15 === 'number' && rsi15 > 68) {
         console.log(`   [RSI_GUARD] Blocked overbought LONG ${r.symbol} (15m RSI ${rsi15.toFixed(1)} > 68)`);
         return false;
+      }
+
+      // 15m EMA21 extreme overextension cap: block chasing blow-off waterfalls/pumps (> 2.2x ATR from EMA21)
+      if (CFG.maxEma21Atr > 0 && sigAnalysis?.atr > 0 && sigAnalysis?.ema21 > 0) {
+        const stretchAtr = r.action === 'LONG'
+          ? (sigAnalysis.price - sigAnalysis.ema21) / sigAnalysis.atr
+          : (sigAnalysis.ema21 - sigAnalysis.price) / sigAnalysis.atr;
+        if (stretchAtr > CFG.maxEma21Atr) {
+          console.log(`   [EMA21_EXT] Blocked overextended ${r.action} ${r.symbol} (${stretchAtr.toFixed(2)}x ATR from 15m EMA21 > ${CFG.maxEma21Atr}x)`);
+          return false;
+        }
       }
 
       if (cooledDownSymbols.has(r.symbol)) {
@@ -428,13 +442,24 @@ async function main() {
 
       if (CFG.use1hTrendFilter) {
         const pair1h = pair1hInfo?.trend || 'NEUTRAL';
-        if (r.action === 'LONG' && (pair1h === 'BEARISH' || btc1hTrend === 'BEARISH')) {
-          console.log(`   [1H_FILTER] Blocked counter-trend LONG ${r.symbol} (Pair 1H: ${pair1h}, BTC 1H: ${btc1hTrend})`);
-          return false;
-        }
-        if (r.action === 'SHORT' && (pair1h === 'BULLISH' || btc1hTrend === 'BULLISH')) {
-          console.log(`   [1H_FILTER] Blocked counter-trend SHORT ${r.symbol} (Pair 1H: ${pair1h}, BTC 1H: ${btc1hTrend})`);
-          return false;
+        if (CFG.strict1hAlignment) {
+          if (r.action === 'LONG' && (pair1h !== 'BULLISH' || btc1hTrend === 'BEARISH')) {
+            console.log(`   [1H_FILTER] Blocked non-aligned LONG ${r.symbol} (Pair 1H: ${pair1h} [need BULLISH], BTC 1H: ${btc1hTrend})`);
+            return false;
+          }
+          if (r.action === 'SHORT' && (pair1h !== 'BEARISH' || btc1hTrend === 'BULLISH')) {
+            console.log(`   [1H_FILTER] Blocked non-aligned SHORT ${r.symbol} (Pair 1H: ${pair1h} [need BEARISH], BTC 1H: ${btc1hTrend})`);
+            return false;
+          }
+        } else {
+          if (r.action === 'LONG' && (pair1h === 'BEARISH' || btc1hTrend === 'BEARISH')) {
+            console.log(`   [1H_FILTER] Blocked counter-trend LONG ${r.symbol} (Pair 1H: ${pair1h}, BTC 1H: ${btc1hTrend})`);
+            return false;
+          }
+          if (r.action === 'SHORT' && (pair1h === 'BULLISH' || btc1hTrend === 'BULLISH')) {
+            console.log(`   [1H_FILTER] Blocked counter-trend SHORT ${r.symbol} (Pair 1H: ${pair1h}, BTC 1H: ${btc1hTrend})`);
+            return false;
+          }
         }
       }
       return true;

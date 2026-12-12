@@ -1895,12 +1895,18 @@ export class PaperExecutionEngine {
    */
   onPriceTick(allPrices = {}, allAnalyses = {}, swarmReports = null) {
     const reports = swarmReports || (this.swarmEngine ? this.swarmEngine.evaluateAllPairs(allAnalyses) : {});
+    const activeBroker = this.getActiveBroker ? this.getActiveBroker() : null;
     const positionsToClose = [];
 
     this.state.activePositions.forEach((pos) => {
       const analysis = allAnalyses[pos.symbol];
-      const livePrice = allPrices[pos.symbol] ?? analysis?.price ?? pos.currentPrice;
+      let livePrice = allPrices[pos.symbol] ?? analysis?.price ?? pos.currentPrice;
       if (!livePrice) return;
+
+      // Guard against simulated seedPrice mismatch before live broker/kline sync completes
+      if (activeBroker && pos.entryPrice > 0 && Math.abs(livePrice - pos.entryPrice) / pos.entryPrice > 0.35) {
+        livePrice = pos.currentPrice || pos.entryPrice;
+      }
 
       const decimals = getSymbolDecimals(pos.symbol);
       pos.currentPrice = roundToDecimals(livePrice, decimals);
@@ -1924,7 +1930,11 @@ export class PaperExecutionEngine {
         : ((pos.entryPrice - livePrice) / totalSpan) * 100;
       pos.tpProgressPct = Math.max(-100, Math.min(100, roundToDecimals(rawProgress, 1)));
 
-      // Dynamic Trailing Stop: once position reaches >= 75% of the way to TP, lock SL to breakeven + 25%
+      // When Bybit/Alpaca is active, exchange TP/SL + 24/7 OCI worker manage all autonomous exits.
+      // Never auto-close real broker positions from browser ticks (only manual Close buttons may close).
+      if (activeBroker) return;
+
+      // Dynamic Trailing Stop (Local Sim only): once position reaches >= 75% of TP, lock SL to breakeven + 25%
       if (this.state.trailingStopEnabled && !pos.trailingActive && pos.tpProgressPct >= 75) {
         const lockOffset = Math.abs(pos.tpPrice - pos.entryPrice) * 0.25;
         const newSl = roundToDecimals(
@@ -1941,7 +1951,7 @@ export class PaperExecutionEngine {
         );
       }
 
-      // Check TP Hit / SL Hit
+      // Check TP Hit / SL Hit (Local Sim only)
       if (pos.side === 'LONG') {
         if (livePrice >= pos.tpPrice) {
           positionsToClose.push({ id: pos.id, exitPrice: pos.tpPrice, reason: 'TP_HIT' });
@@ -1971,7 +1981,7 @@ export class PaperExecutionEngine {
         }
       }
 
-      // Check Swarm Reversal Signal Exit if enabled
+      // Check Swarm Reversal Signal Exit if enabled (Local Sim only)
       if (this.state.reversalExitEnabled && reports[pos.symbol]) {
         const rep = reports[pos.symbol];
         if (
@@ -1983,20 +1993,9 @@ export class PaperExecutionEngine {
       }
     });
 
-    // Execute queued closes
-    const activeBroker = this.getActiveBroker ? this.getActiveBroker() : null;
+    // Execute queued Local Sim closes
     positionsToClose.forEach((item) => {
-      if (activeBroker && this.onBrokerCloseRequest) {
-        if (this._pendingBrokerCloses.has(item.id)) return;
-        const pos = this.state.activePositions.find((p) => p.id === item.id);
-        if (!pos) return;
-        this._pendingBrokerCloses.add(item.id);
-        Promise.resolve(this.onBrokerCloseRequest(pos, item.exitPrice, item.reason)).finally(() => {
-          this._pendingBrokerCloses.delete(item.id);
-        });
-      } else {
-        this.closePosition(item.id, item.exitPrice, item.reason);
-      }
+      this.closePosition(item.id, item.exitPrice, item.reason);
     });
 
     // Auto-Scalp Execution Check

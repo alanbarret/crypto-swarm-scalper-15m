@@ -18,14 +18,14 @@ const CFG = {
   bybitKey: (process.env.BYBIT_API_KEY || '').trim(),
   bybitSecret: (process.env.BYBIT_API_SECRET || '').trim(),
   dryRun: process.env.DRY_RUN === 'true',
-  marginPct: Number(process.env.MARGIN_PCT || 0.20),
+  marginPct: Number(process.env.MARGIN_PCT || 0.15),
   marginUsdtFixed: process.env.MARGIN_USDT ? Number(process.env.MARGIN_USDT) : null,
   leverage: Number(process.env.LEVERAGE || 10),
   slAtrMult: Number(process.env.SL_ATR_MULT || 1.8),
   tpAtrMult: Number(process.env.TP_ATR_MULT || 3.0),
   beTriggerPct: Number(process.env.BE_TRIGGER_PCT || 0.85),
-  confidenceThreshold: Number(process.env.CONFIDENCE_THRESHOLD || 72),
-  maxConcurrentPositions: Number(process.env.MAX_CONCURRENT_POSITIONS || 2),
+  confidenceThreshold: Number(process.env.CONFIDENCE_THRESHOLD || 68),
+  maxConcurrentPositions: Number(process.env.MAX_CONCURRENT_POSITIONS || 4),
   allowedPairs: (process.env.ALLOWED_PAIRS || 'BTCUSDT,ETHUSDT,SOLUSDT,BNBUSDT,XRPUSDT')
     .split(',')
     .map((s) => s.trim().toUpperCase())
@@ -34,6 +34,8 @@ const CFG = {
   use1hTrendFilter: process.env.USE_1H_TREND_FILTER !== 'false',
   strict1hAlignment: process.env.STRICT_1H_ALIGNMENT !== 'false',
   maxEma21Atr: Number(process.env.MAX_EMA21_ATR || 2.2),
+  rsiShortMin: Number(process.env.RSI_SHORT_MIN || 28),
+  rsiLongMax: Number(process.env.RSI_LONG_MAX || 72),
   min1hAdx: Number(process.env.MIN_1H_ADX || 22),
   minAtrPct: Number(process.env.MIN_ATR_PCT || 0.30),
   useMakerOrders: process.env.USE_MAKER_ORDERS !== 'false',
@@ -408,12 +410,12 @@ async function main() {
       // 15m RSI extreme guard: don't chase exhausted bottoms/tops
       const sigAnalysis = signalAnalysesByPair[r.symbol];
       const rsi15 = sigAnalysis?.rsi;
-      if (r.action === 'SHORT' && typeof rsi15 === 'number' && rsi15 < 32) {
-        console.log(`   [RSI_GUARD] Blocked exhausted SHORT ${r.symbol} (15m RSI ${rsi15.toFixed(1)} < 32)`);
+      if (r.action === 'SHORT' && typeof rsi15 === 'number' && rsi15 < CFG.rsiShortMin) {
+        console.log(`   [RSI_GUARD] Blocked exhausted SHORT ${r.symbol} (15m RSI ${rsi15.toFixed(1)} < ${CFG.rsiShortMin})`);
         return false;
       }
-      if (r.action === 'LONG' && typeof rsi15 === 'number' && rsi15 > 68) {
-        console.log(`   [RSI_GUARD] Blocked overbought LONG ${r.symbol} (15m RSI ${rsi15.toFixed(1)} > 68)`);
+      if (r.action === 'LONG' && typeof rsi15 === 'number' && rsi15 > CFG.rsiLongMax) {
+        console.log(`   [RSI_GUARD] Blocked overbought LONG ${r.symbol} (15m RSI ${rsi15.toFixed(1)} > ${CFG.rsiLongMax})`);
         return false;
       }
 

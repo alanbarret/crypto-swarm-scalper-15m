@@ -44,18 +44,20 @@ jobs:
           BYBIT_ENV: ${{ vars.BYBIT_ENV || 'TESTNET' }}
           BYBIT_API_KEY: ${{ secrets.BYBIT_API_KEY }}
           BYBIT_API_SECRET: ${{ secrets.BYBIT_API_SECRET }}
-          MARGIN_PCT: '0.20'
+          MARGIN_PCT: '0.15'
           LEVERAGE: '10'
           SL_ATR_MULT: '1.8'
           TP_ATR_MULT: '3.0'
           BE_TRIGGER_PCT: '0.85'
-          CONFIDENCE_THRESHOLD: '72'
-          MAX_CONCURRENT_POSITIONS: '2'
+          CONFIDENCE_THRESHOLD: '68'
+          MAX_CONCURRENT_POSITIONS: '4'
           ALLOWED_PAIRS: 'BTCUSDT,ETHUSDT,SOLUSDT,BNBUSDT,XRPUSDT'
           COOLDOWN_MINUTES: '90'
           USE_1H_TREND_FILTER: 'true'
           STRICT_1H_ALIGNMENT: 'true'
           MAX_EMA21_ATR: '2.2'
+          RSI_SHORT_MIN: '28'
+          RSI_LONG_MAX: '72'
           MIN_1H_ADX: '22'
           MIN_ATR_PCT: '0.30'
           USE_MAKER_ORDERS: 'true'

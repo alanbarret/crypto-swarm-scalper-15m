@@ -1,15 +1,16 @@
 /**
- * @fileoverview XAUUSD 5M Signal & Trade Suggestion Terminal (Read-Only, Zero Execution/Simulator)
- * - Live 5m & 15m Gold feed (Binance Vision PAXGUSDT 1:1 troy oz spot-gold proxy + WebSocket, with optional MT5 Broker Price Offset)
- * - 5-Agent SwarmEngine evaluation on confirmed/live 5m Gold candles + 15m Trend Filter
- * - Copy-ready Entry, Stop-Loss (SL), TP1 & TP2 levels with Forex Lot-Size Risk Calculator
+ * @fileoverview XAUUSD 5M Real Spot Gold Signal & Trade Suggestion Terminal
+ * - Live Real Spot Forex XAU/USD price via Gold-API (https://api.gold-api.com/price/XAU, CORS *, zero key)
+ * - Optional Free Twelve Data API key for 100% native Forex XAU/USD 5m & 15m candlesticks
+ * - Auto-calibrated 5m candles to real Spot XAU/USD when no Twelve Data key is set (zero $15 PAXG gap)
+ * - 5-Agent SwarmEngine evaluation + 15m Trend Filter + Copy-ready Entry/SL/TP1/TP2 + Forex Lot Calculator
  */
 
 import { INDICATORS } from './market-feed.js?v=24';
 import { SwarmEngine } from './swarm-engine.js?v=29';
 import { CandlestickChart } from './chart-renderer.js?v=12';
 
-const XAU_PREFS_KEY = 'SWARM_XAUUSD_SIGNAL_PREFS_V2';
+const XAU_PREFS_KEY = 'SWARM_XAUUSD_SIGNAL_PREFS_V3';
 const CONTRACT_SIZE = 100; // 1.00 Standard Lot = 100 troy oz
 const PIP_SIZE = 0.10;     // 1 pip on XAUUSD = $0.10 move
 const FIVE_MIN_MS = 5 * 60 * 1000;
@@ -30,26 +31,30 @@ export class XauusdTerminal {
     });
 
     this.chart = null;
+    this.rawCandles = [];
     this.candles = [];
     this.trend15m = { trend: 'NEUTRAL', ema21: 0, ema50: 0 };
     this.analysis = null;
     this.report = null;
-    this.feedLabel = 'CONNECTING 5M GOLD...';
-    this.livePrice = 0;
+    this.feedLabel = 'CONNECTING REAL XAU/USD...';
+    this.spotXauPrice = 0; // Live real Spot Forex XAU/USD from Gold-API
+    this.autoBasis = 0;    // Live delta between real XAU/USD spot and proxy candles
+    this.usingNativeForexCandles = false;
     this.ws = null;
-    this.pollTimer = null;
+    this.spotTimer = null;
+    this.candleTimer = null;
     this.countdownTimer = null;
     this.initialized = false;
     this.signalLog = [];
     this.lastLoggedBarTime = 0;
 
-    // User calculator & offset preferences
     const prefs = this._loadPrefs();
     this.accountBalance = prefs.accountBalance;
     this.riskPct = prefs.riskPct;
     this.slAtrMult = prefs.slAtrMult;
     this.tpAtrMult = prefs.tpAtrMult;
-    this.priceOffset = prefs.priceOffset; // Optional MT5 broker spread/basis offset ($)
+    this.priceOffset = prefs.priceOffset;
+    this.twelveDataKey = prefs.twelveDataKey;
   }
 
   _loadPrefs() {
@@ -62,13 +67,14 @@ export class XauusdTerminal {
           riskPct: Number(p.riskPct) > 0 ? Number(p.riskPct) : 1.0,
           slAtrMult: Number(p.slAtrMult) > 0 ? Number(p.slAtrMult) : 1.5,
           tpAtrMult: Number(p.tpAtrMult) > 0 ? Number(p.tpAtrMult) : 2.5,
-          priceOffset: Number.isFinite(Number(p.priceOffset)) ? Number(p.priceOffset) : 0
+          priceOffset: Number.isFinite(Number(p.priceOffset)) ? Number(p.priceOffset) : 0,
+          twelveDataKey: String(p.twelveDataKey || '').trim()
         };
       }
     } catch {
       // Ignore storage errors
     }
-    return { accountBalance: 1000, riskPct: 1.0, slAtrMult: 1.5, tpAtrMult: 2.5, priceOffset: 0 };
+    return { accountBalance: 1000, riskPct: 1.0, slAtrMult: 1.5, tpAtrMult: 2.5, priceOffset: 0, twelveDataKey: '' };
   }
 
   _savePrefs() {
@@ -80,7 +86,8 @@ export class XauusdTerminal {
           riskPct: this.riskPct,
           slAtrMult: this.slAtrMult,
           tpAtrMult: this.tpAtrMult,
-          priceOffset: this.priceOffset
+          priceOffset: this.priceOffset,
+          twelveDataKey: this.twelveDataKey
         })
       );
     } catch {
@@ -104,13 +111,24 @@ export class XauusdTerminal {
     this._bindEvents();
     await this.refreshData();
 
-    // Refresh 15m trend & REST backup every 30s when visible
-    this.pollTimer = setInterval(() => {
+    // Poll real Spot Forex XAU/USD price every 6 seconds when tab is visible
+    this.spotTimer = setInterval(async () => {
       const section = document.getElementById('xauusd-workspace');
       if (section && !section.classList.contains('hidden')) {
-        this._fetch15mTrend().then(() => this.renderAll());
+        await this._fetchRealSpotXau();
+        this._rebuildCalibratedCandles();
+        this._evaluateSwarm();
+        this.renderAll();
       }
-    }, 30000);
+    }, 6000);
+
+    // Refresh 5m & 15m candles every 60 seconds when visible
+    this.candleTimer = setInterval(() => {
+      const section = document.getElementById('xauusd-workspace');
+      if (section && !section.classList.contains('hidden')) {
+        this.refreshData();
+      }
+    }, 60000);
 
     this.countdownTimer = setInterval(() => this._updateCountdown(), 1000);
     this._updateCountdown();
@@ -137,6 +155,7 @@ export class XauusdTerminal {
     setVal('xau-input-sl-atr', this.slAtrMult);
     setVal('xau-input-tp-atr', this.tpAtrMult);
     setVal('xau-input-offset', this.priceOffset);
+    setVal('xau-input-td-key', this.twelveDataKey);
   }
 
   _bindEvents() {
@@ -168,16 +187,31 @@ export class XauusdTerminal {
       this._evaluateSwarm();
     });
 
+    const btnSaveTd = document.getElementById('xau-btn-save-td');
+    const tdInput = document.getElementById('xau-input-td-key');
+    if (btnSaveTd && tdInput) {
+      btnSaveTd.addEventListener('click', async () => {
+        this.twelveDataKey = tdInput.value.trim();
+        this._savePrefs();
+        await this.refreshData();
+        this.showToast(
+          this.usingNativeForexCandles
+            ? 'Connected to Native Forex XAU/USD 5m Candles (Twelve Data)'
+            : 'Switched to Real Spot XAU/USD (Gold-API Auto-Calibrated)',
+          'success'
+        );
+      });
+    }
+
     const btnScan = document.getElementById('xau-btn-scan');
     if (btnScan) {
       btnScan.addEventListener('click', async () => {
         await this.refreshData();
         const sig = this._getSuggestion();
-        this.showToast(`XAUUSD 5M Scanned • ${sig.action} (${sig.confidence}%)`, 'info');
+        this.showToast(`XAUUSD 5M Scanned • ${sig.action} (${sig.confidence}%) @ $${sig.entry.toFixed(2)}`, 'info');
       });
     }
 
-    // One-click copy for Entry / SL / TP1 / TP2 / Full Trade Setup
     document.querySelectorAll('.xau-copy-btn').forEach((btn) => {
       btn.addEventListener('click', () => {
         const targetId = btn.dataset.copyTarget;
@@ -207,20 +241,81 @@ export class XauusdTerminal {
   }
 
   async refreshData() {
-    await Promise.all([this._fetchLiveGold5m(), this._fetch15mTrend()]);
-    this._connectGoldWs();
+    await this._fetchRealSpotXau();
+
+    let gotNative = false;
+    if (this.twelveDataKey) {
+      gotNative = await this._fetchTwelveDataCandles();
+    }
+
+    if (!gotNative) {
+      this.usingNativeForexCandles = false;
+      await Promise.all([this._fetchProxy5mCandles(), this._fetchProxy15mTrend()]);
+    }
+
+    this._rebuildCalibratedCandles();
     this._evaluateSwarm();
     this.renderAll();
   }
 
-  async _fetchLiveGold5m() {
-    // Binance Vision PAXGUSDT 5m (1:1 physical gold troy oz proxy, CORS *, zero API key)
+  async _fetchRealSpotXau() {
+    try {
+      const res = await fetch('https://api.gold-api.com/price/XAU');
+      if (!res.ok) return;
+      const json = await res.json();
+      const price = Number(json?.price || 0);
+      if (price > 500) {
+        this.spotXauPrice = r2(price);
+      }
+    } catch {
+      // Keep last known spot price
+    }
+  }
+
+  async _fetchTwelveDataCandles() {
+    try {
+      const key = encodeURIComponent(this.twelveDataKey);
+      const [res5, res15] = await Promise.all([
+        fetch(`https://api.twelvedata.com/time_series?symbol=XAU/USD&interval=5min&outputsize=120&apikey=${key}`),
+        fetch(`https://api.twelvedata.com/time_series?symbol=XAU/USD&interval=15min&outputsize=65&apikey=${key}`)
+      ]);
+      const [j5, j15] = await Promise.all([res5.json(), res15.json()]);
+      if (!Array.isArray(j5?.values) || j5.values.length < 30) {
+        return false;
+      }
+
+      const ordered5 = [...j5.values].reverse();
+      this.rawCandles = ordered5.map((k, idx) => ({
+        time: new Date(k.datetime.replace(' ', 'T') + 'Z').getTime(),
+        open: Number(k.open),
+        high: Number(k.high),
+        low: Number(k.low),
+        close: Number(k.close),
+        volume: Number(k.volume || 150),
+        isClosed: idx < ordered5.length - 1
+      }));
+
+      if (Array.isArray(j15?.values) && j15.values.length >= 52) {
+        const closes15 = [...j15.values].reverse().map((k) => Number(k.close));
+        this._compute15mTrendFromCloses(closes15);
+      }
+
+      this.usingNativeForexCandles = true;
+      this.autoBasis = 0;
+      this.feedLabel = 'NATIVE FOREX XAU/USD 5M (Twelve Data + Gold-API)';
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  async _fetchProxy5mCandles() {
     try {
       const res = await fetch('https://data-api.binance.vision/api/v3/klines?symbol=PAXGUSDT&interval=5m&limit=120');
       if (res.ok) {
         const raw = await res.json();
         if (Array.isArray(raw) && raw.length >= 30) {
-          this.candles = raw.map((k, idx) => ({
+          this.rawCandles = raw.map((k, idx) => ({
             time: Number(k[0]),
             open: Number(k[1]),
             high: Number(k[2]),
@@ -229,33 +324,9 @@ export class XauusdTerminal {
             volume: Number(k[5]),
             isClosed: idx < raw.length - 1
           }));
-          this.livePrice = this.candles[this.candles.length - 1].close;
-          this.feedLabel = 'LIVE 5M GOLD SPOT (PAXG 1:1 oz)';
-          return;
-        }
-      }
-    } catch {
-      // Try Bybit XAUTUSDT fallback (works in non-US regions like UAE)
-    }
-
-    try {
-      const res = await fetch('https://api.bybit.com/v5/market/kline?category=linear&symbol=XAUTUSDT&interval=5&limit=120');
-      if (res.ok) {
-        const json = await res.json();
-        const list = json?.result?.list;
-        if (json?.retCode === 0 && Array.isArray(list) && list.length >= 30) {
-          const ordered = [...list].reverse();
-          this.candles = ordered.map((k, idx) => ({
-            time: Number(k[0]),
-            open: Number(k[1]),
-            high: Number(k[2]),
-            low: Number(k[3]),
-            close: Number(k[4]),
-            volume: Number(k[5]),
-            isClosed: idx < ordered.length - 1
-          }));
-          this.livePrice = this.candles[this.candles.length - 1].close;
-          this.feedLabel = 'LIVE 5M GOLD SPOT (XAUT 1:1 oz)';
+          this.feedLabel = this.spotXauPrice > 0
+            ? 'REAL SPOT XAU/USD (Live Gold-API Anchored)'
+            : 'LIVE 5M GOLD FEED';
           return;
         }
       }
@@ -264,70 +335,60 @@ export class XauusdTerminal {
     }
   }
 
-  async _fetch15mTrend() {
+  async _fetchProxy15mTrend() {
     try {
       const res = await fetch('https://data-api.binance.vision/api/v3/klines?symbol=PAXGUSDT&interval=15m&limit=65');
       if (!res.ok) return;
       const raw = await res.json();
       if (!Array.isArray(raw) || raw.length < 52) return;
       const closes = raw.map((k) => Number(k[4]));
-      const ema21Arr = INDICATORS.calcEMA(closes, 21);
-      const ema50Arr = INDICATORS.calcEMA(closes, 50);
-      const last = closes[closes.length - 1];
-      const e21 = ema21Arr[ema21Arr.length - 1];
-      const e50 = ema50Arr[ema50Arr.length - 1];
-      const trend = last > e50 && e21 > e50
-        ? 'BULLISH'
-        : last < e50 && e21 < e50
-          ? 'BEARISH'
-          : 'NEUTRAL';
-      this.trend15m = { trend, ema21: e21, ema50: e50 };
+      this._compute15mTrendFromCloses(closes);
     } catch {
       // Keep previous trend
     }
   }
 
-  _connectGoldWs() {
-    if (this.ws || typeof WebSocket === 'undefined') return;
-    try {
-      const ws = new WebSocket('wss://stream.binance.com:9443/ws/paxgusdt@kline_5m');
-      ws.onmessage = (ev) => {
-        try {
-          const msg = JSON.parse(ev.data);
-          const k = msg?.k;
-          if (!k || this.candles.length === 0) return;
-          const bar = {
-            time: Number(k.t),
-            open: Number(k.o),
-            high: Number(k.h),
-            low: Number(k.l),
-            close: Number(k.c),
-            volume: Number(k.v),
-            isClosed: Boolean(k.x)
-          };
-          const last = this.candles[this.candles.length - 1];
-          if (bar.time === last.time) {
-            this.candles[this.candles.length - 1] = bar;
-          } else if (bar.time > last.time) {
-            last.isClosed = true;
-            this.candles.push(bar);
-            if (this.candles.length > 120) this.candles.shift();
-          }
-          this.livePrice = bar.close;
-          this._evaluateSwarm();
-          const section = document.getElementById('xauusd-workspace');
-          if (section && !section.classList.contains('hidden')) {
-            this.renderAll();
-          }
-        } catch {
-          // Ignore malformed frame
-        }
-      };
-      ws.onclose = () => { this.ws = null; };
-      ws.onerror = () => { this.ws = null; };
-      this.ws = ws;
-    } catch {
-      this.ws = null;
+  _compute15mTrendFromCloses(closes) {
+    const ema21Arr = INDICATORS.calcEMA(closes, 21);
+    const ema50Arr = INDICATORS.calcEMA(closes, 50);
+    const last = closes[closes.length - 1];
+    const e21 = ema21Arr[ema21Arr.length - 1];
+    const e50 = ema50Arr[ema50Arr.length - 1];
+    const trend = last > e50 && e21 > e50
+      ? 'BULLISH'
+      : last < e50 && e21 < e50
+        ? 'BEARISH'
+        : 'NEUTRAL';
+    this.trend15m = { trend, ema21: e21, ema50: e50 };
+  }
+
+  _rebuildCalibratedCandles() {
+    if (!this.rawCandles.length) return;
+    const lastRaw = this.rawCandles[this.rawCandles.length - 1].close;
+
+    // Anchor proxy candles to exact live Real Spot Forex XAU/USD price from Gold-API
+    if (!this.usingNativeForexCandles && this.spotXauPrice > 500 && lastRaw > 500) {
+      this.autoBasis = r2(this.spotXauPrice - lastRaw);
+    } else {
+      this.autoBasis = 0;
+    }
+
+    const totalShift = this.autoBasis + this.priceOffset;
+    this.candles = this.rawCandles.map((c) => ({
+      ...c,
+      open: r2(c.open + totalShift),
+      high: r2(c.high + totalShift),
+      low: r2(c.low + totalShift),
+      close: r2(c.close + totalShift)
+    }));
+
+    // Update latest forming candle close/high/low with real Spot XAU/USD tick
+    if (this.spotXauPrice > 500 && this.candles.length) {
+      const target = r2(this.spotXauPrice + this.priceOffset);
+      const last = this.candles[this.candles.length - 1];
+      last.close = target;
+      if (target > last.high) last.high = target;
+      if (target < last.low) last.low = target;
     }
   }
 
@@ -343,7 +404,6 @@ export class XauusdTerminal {
     this.analysis = INDICATORS.analyzePair('XAUUSD', this.candles, stats);
     this.report = this.swarmEngine.evaluateAllPairs({ XAUUSD: this.analysis }).XAUUSD;
 
-    // Record confirmed BUY/SELL signal once per 5m bar
     const latestBar = this.candles[this.candles.length - 1];
     const s = this._getSuggestion();
     if (
@@ -369,24 +429,25 @@ export class XauusdTerminal {
   }
 
   _getSuggestion() {
-    const basePrice = (this.livePrice || this.analysis?.price || 0) + this.priceOffset;
+    const entry = r2(
+      this.spotXauPrice > 500
+        ? this.spotXauPrice + this.priceOffset
+        : (this.analysis?.price || 0)
+    );
     const atr = Math.max(this.analysis?.atr || 2.0, 0.6);
     const rawAction = this.report?.action === 'LONG' ? 'BUY' : this.report?.action === 'SHORT' ? 'SELL' : 'WAIT';
     const confidence = this.report?.confidence || 0;
 
-    // Check 15m higher-timeframe trend alignment
     const t15 = this.trend15m.trend;
     const trendAligned =
       (rawAction === 'BUY' && t15 !== 'BEARISH') ||
       (rawAction === 'SELL' && t15 !== 'BULLISH');
 
-    // Preview geometry in signal direction (or 15m trend direction when WAIT so user can still see levels)
     const dirSide = rawAction !== 'WAIT' ? rawAction : (t15 === 'BEARISH' ? 'SELL' : 'BUY');
     const slDist = r2(atr * this.slAtrMult);
     const tp1Dist = r2(atr * Math.max(1.2, this.tpAtrMult * 0.6));
     const tp2Dist = r2(atr * this.tpAtrMult);
 
-    const entry = r2(basePrice);
     const sl = r2(dirSide === 'SELL' ? entry + slDist : entry - slDist);
     const tp1 = r2(dirSide === 'SELL' ? entry - tp1Dist : entry + tp1Dist);
     const tp2 = r2(dirSide === 'SELL' ? entry - tp2Dist : entry + tp2Dist);
@@ -504,23 +565,15 @@ export class XauusdTerminal {
 
   renderChart() {
     if (!this.chart || !this.candles.length || !this.analysis) return;
-    const off = this.priceOffset;
-    const shiftedCandles = off === 0
-      ? this.candles
-      : this.candles.map((c) => ({ ...c, open: c.open + off, high: c.high + off, low: c.low + off, close: c.close + off }));
-    const shiftArr = (arr) => (off === 0 ? arr : (arr || []).map((v) => v + off));
-
     this.chart.setData({
-      symbol: 'XAUUSD 5M',
-      candles: shiftedCandles,
+      symbol: 'XAU/USD 5M',
+      candles: this.candles,
       indicators: {
-        ema9: shiftArr(this.analysis.series?.ema9 || []),
-        ema21: shiftArr(this.analysis.series?.ema21 || []),
-        ema50: shiftArr(this.analysis.series?.ema50 || []),
-        vwap: shiftArr(this.analysis.series?.vwap || []),
-        bb: (this.analysis.series?.bollinger || []).map((b) =>
-          off === 0 ? b : { upper: b.upper + off, middle: b.middle + off, lower: b.lower + off }
-        )
+        ema9: this.analysis.series?.ema9 || [],
+        ema21: this.analysis.series?.ema21 || [],
+        ema50: this.analysis.series?.ema50 || [],
+        vwap: this.analysis.series?.vwap || [],
+        bb: this.analysis.series?.bollinger || []
       },
       pricePrecision: 2
     });

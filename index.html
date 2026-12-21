@@ -808,8 +808,16 @@
             </div>
 
             <div class="xau-field">
-              <label for="xau-input-offset">MT5 Broker Price Offset ($) <small>(Optional: match your MT5 Gold quote)</small></label>
+              <label for="xau-input-offset">Fine-Tune MT5 Offset ($) <small>(Auto-anchored to Real Spot XAU/USD)</small></label>
               <input id="xau-input-offset" type="number" min="-250" max="250" step="0.10" value="0" class="modal-input" />
+            </div>
+
+            <div class="xau-field xau-risk-row">
+              <div>
+                <label for="xau-input-td-key">Twelve Data Key <small>(Optional • Native Forex XAU/USD 5m)</small></label>
+                <input id="xau-input-td-key" type="password" class="modal-input" placeholder="Free key from twelvedata.com" autocomplete="off" />
+              </div>
+              <button id="xau-btn-save-td" type="button" class="cmd-btn xau-auto-lot-btn">Apply</button>
             </div>
           </div>
         </aside>
@@ -862,6 +870,6 @@
     <div id="toast-container" class="toast-container" aria-live="polite"></div>
   </div>
 
-  <script type="module" src="./js/app.js?v=31"></script>
+  <script type="module" src="./js/app.js?v=32"></script>
 </body>
 </html>

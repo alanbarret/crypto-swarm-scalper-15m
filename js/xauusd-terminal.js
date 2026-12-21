@@ -565,32 +565,39 @@ export class XauusdTerminal {
 
   renderChart() {
     if (!this.chart || !this.candles.length || !this.analysis) return;
-    this.chart.setData({
-      symbol: 'XAU/USD 5M',
-      candles: this.candles,
-      indicators: {
+    const s = this._getSuggestion();
+    const proposedSetup = (s.action === 'BUY' || s.action === 'SELL')
+      ? {
+          side: s.action === 'SELL' ? 'SHORT' : 'LONG',
+          entryPrice: s.entry,
+          tpPrice: s.tp2,
+          slPrice: s.sl,
+          sizeUsdt: s.suggestedLots * CONTRACT_SIZE * s.entry,
+          marginUsdt: (s.suggestedLots * CONTRACT_SIZE * s.entry) / 100,
+          leverage: 100,
+          label: `SUGGESTED ${s.action} (${s.suggestedLots.toFixed(2)}L)`
+        }
+      : null;
+
+    this.chart.resize();
+    this.chart.setData(
+      this.candles,
+      {
         ema9: this.analysis.series?.ema9 || [],
         ema21: this.analysis.series?.ema21 || [],
         ema50: this.analysis.series?.ema50 || [],
         vwap: this.analysis.series?.vwap || [],
-        bb: this.analysis.series?.bollinger || []
+        bbUpper: this.analysis.series?.bbUpper || [],
+        bbLower: this.analysis.series?.bbLower || [],
+        rsi: this.analysis.series?.rsi || []
       },
-      pricePrecision: 2
-    });
-
-    const s = this._getSuggestion();
-    this.chart.setActivePosition(null);
-    if (s.action === 'BUY' || s.action === 'SELL') {
-      this.chart.setProposedSetup({
-        side: s.action === 'SELL' ? 'SHORT' : 'LONG',
-        entryPrice: s.entry,
-        tpPrice: s.tp2,
-        slPrice: s.sl,
-        label: `SUGGESTED ${s.action} (${s.suggestedLots.toFixed(2)}L)`
-      });
-    } else {
-      this.chart.setProposedSetup(null);
-    }
+      {
+        symbol: 'XAU/USD 5M',
+        pricePrecision: 2,
+        proposedSetup,
+        activePosition: null
+      }
+    );
   }
 
   renderSuggestionCard() {

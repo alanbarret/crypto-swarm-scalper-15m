@@ -3271,3 +3271,184 @@ input[type="range"]::-webkit-slider-thumb {
   padding: 9px 10px;
   font-weight: 700;
 }
+
+
+/* ============================================================================
+   XAUUSD 5M MODE & MOBILE RESPONSIVE POLISH
+   ============================================================================ */
+#app.xau-mode .topbar-center,
+#app.xau-mode #btn-feed-mode,
+#app.xau-mode #btn-run-swarm,
+#app.xau-mode #btn-broker-config,
+#app.xau-mode #btn-llm-config,
+#app.xau-mode #btn-step-candle {
+  display: none !important;
+}
+
+#app.xau-mode .top-command-bar {
+  justify-content: flex-start;
+  min-height: 48px;
+}
+
+@media (max-width: 1120px) {
+  #app.xau-mode .top-command-bar {
+    padding: 6px 10px;
+    height: auto !important;
+  }
+
+  #app.xau-mode .topbar-left {
+    width: 100%;
+    justify-content: space-between;
+    flex-wrap: nowrap;
+    gap: 8px;
+  }
+
+  #app.xau-mode .brand-subtitle {
+    display: none;
+  }
+
+  .xauusd-workspace {
+    display: block;
+    flex: 1 1 auto;
+    height: auto;
+    min-height: 0;
+    overflow-y: auto;
+    overflow-x: hidden;
+    -webkit-overflow-scrolling: touch;
+    padding: 8px 8px calc(28px + env(safe-area-inset-bottom, 0px)) 8px;
+  }
+
+  .xau-topbar {
+    padding: 8px 10px;
+    gap: 8px;
+    margin-bottom: 10px;
+  }
+
+  .xau-topbar-left {
+    width: 100%;
+    gap: 6px;
+  }
+
+  .xau-topbar-right {
+    width: 100%;
+  }
+
+  .xau-topbar-right .cmd-btn {
+    width: 100%;
+    justify-content: center;
+    height: 36px;
+  }
+
+  .xau-feed-chip {
+    width: 100%;
+    text-align: center;
+    font-size: 10px;
+  }
+
+  .xau-grid {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    height: auto;
+    min-height: 0;
+  }
+
+  /* Unwrap center column on mobile so Chart -> SL/TP Setup -> Swarm -> Signal Log stack in ideal order */
+  .xau-center-col {
+    display: contents;
+  }
+
+  .xau-panel {
+    overflow: visible;
+    height: auto;
+    min-height: 0;
+    flex: none;
+  }
+
+  .xau-chart-panel {
+    order: 1;
+    min-height: 0;
+  }
+
+  .xau-chart-canvas-wrap {
+    height: 290px;
+    min-height: 290px;
+    max-height: 320px;
+  }
+
+  .xau-ticket-panel {
+    order: 2;
+  }
+
+  .xau-ticket-body {
+    overflow: visible;
+    padding: 10px;
+    gap: 10px;
+  }
+
+  .xau-left-panel {
+    order: 3;
+  }
+
+  .xau-agents-list {
+    overflow: visible;
+    max-height: none;
+  }
+
+  .xau-blotter-panel {
+    order: 4;
+    min-height: 160px;
+  }
+
+  .xau-table-wrap {
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .xau-level-row {
+    padding: 10px 12px;
+  }
+
+  .xau-level-val {
+    font-size: 15px;
+  }
+
+  .xau-copy-btn {
+    padding: 7px 12px;
+    font-size: 11.5px;
+    min-width: 58px;
+  }
+
+  .xau-copy-all-btn {
+    height: 42px;
+    font-size: 12.5px;
+  }
+
+  /* Prevent iOS auto-zoom on input focus */
+  .xau-ticket-body input,
+  .xau-ticket-body select {
+    font-size: 15px;
+    height: 38px;
+  }
+}
+
+@media (max-width: 480px) {
+  .section-tab {
+    font-size: 10px;
+    padding: 5px 7px;
+  }
+
+  .xau-live-price {
+    font-size: 15px;
+  }
+
+  .xau-meta-chip {
+    font-size: 10px;
+    padding: 3px 6px;
+  }
+
+  .xau-two-col {
+    grid-template-columns: 1fr 1fr;
+    gap: 6px;
+  }
+}

@@ -80,9 +80,11 @@ class SwarmScalperApp {
     const mobDock = document.getElementById('mobile-quick-trade-dock');
     const mobNav = document.getElementById('mobile-bottom-nav');
 
+    const appEl = document.getElementById('app');
     const switchTo = (section) => {
       this.activeSection = section;
       const isXau = section === 'xauusd';
+      if (appEl) appEl.classList.toggle('xau-mode', isXau);
       if (btnCrypto) {
         btnCrypto.classList.toggle('active', !isXau);
         btnCrypto.setAttribute('aria-selected', String(!isXau));

@@ -1,0 +1,45 @@
+name: 24/7 XAUUSD 5M Forex Scalper (Self-Hosted MT5)
+
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Dry run (scan & print signal without placing MT5 order)'
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  xauusd-scalp:
+    runs-on: ${{ vars.RUNNER_LABEL || 'self-hosted' }}
+    timeout-minutes: 3
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Run XAUUSD 5M MT5 Swarm Worker
+        env:
+          MT5_API_URL: ${{ vars.MT5_API_URL || 'http://127.0.0.1:8000' }}
+          MT5_API_KEY: ${{ secrets.MT5_API_KEY }}
+          XAU_SYMBOL: ${{ vars.XAU_SYMBOL || 'XAUUSD' }}
+          DRY_RUN: ${{ github.event.inputs.dry_run || 'false' }}
+          RISK_PCT: '1.0'
+          MAX_LOTS: '1.0'
+          SL_ATR_MULT: '1.5'
+          TP_ATR_MULT: '2.5'
+          CONFIDENCE_THRESHOLD: '68'
+          MAX_CONCURRENT_POSITIONS: '2'
+          MIN_15M_ADX: '20'
+          MAX_SPREAD_USD: '0.80'
+          RSI_SHORT_MIN: '28'
+          RSI_LONG_MAX: '72'
+          MAX_EMA21_ATR: '2.2'
+        run: node bot/xauusd-worker.mjs

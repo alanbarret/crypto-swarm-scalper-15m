@@ -544,19 +544,22 @@ export class XauusdTerminal {
     }
     if (!listEl) return;
 
-    const agents = this.report.agents || [];
+    const rawAgents = this.report.agents;
+    const agents = Array.isArray(rawAgents)
+      ? rawAgents
+      : (rawAgents && typeof rawAgents === 'object' ? Object.values(rawAgents).filter(Boolean) : []);
     listEl.innerHTML = agents
       .map((ag) => {
-        const vote = ag.vote === 'LONG' ? 'BUY' : ag.vote === 'SHORT' ? 'SELL' : (ag.vote || 'WAIT');
+        const vote = ag.vote === 'LONG' ? 'BUY' : ag.vote === 'SHORT' ? 'SELL' : (ag.vote || ag.action || 'WAIT');
         const cls = vote === 'BUY' ? 'bull' : vote === 'SELL' ? 'bear' : 'neut';
         return `
           <div class="agent-card">
             <div class="agent-card-top">
-              <span class="agent-id">${ag.agentId || ag.id}</span>
-              <span class="agent-name">${ag.name}</span>
+              <span class="agent-id">${ag.agentId || ag.id || 'AGENT'}</span>
+              <span class="agent-name">${ag.name || ag.role || ''}</span>
               <span class="agent-vote ${cls}">${vote}</span>
             </div>
-            <div class="agent-reason">${ag.reasoning || ''}</div>
+            <div class="agent-reason">${ag.reasoning || ag.summary || ''}</div>
           </div>
         `;
       })

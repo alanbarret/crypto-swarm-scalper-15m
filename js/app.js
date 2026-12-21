@@ -11,12 +11,14 @@ import { SwarmEngine, PaperExecutionEngine } from './swarm-engine.js?v=29';
 import { CandlestickChart } from './chart-renderer.js?v=12';
 import { AlpacaPaperBroker } from './alpaca-broker.js?v=2';
 import { BybitTestBroker } from './bybit-broker.js?v=3';
+import { XauusdTerminal } from './xauusd-terminal.js?v=1';
 
 const BROKER_TYPE_KEY = 'SWARM_ACTIVE_BROKER_V1';
 
 class SwarmScalperApp {
   constructor() {
     this.activeSymbol = 'BTCUSDT';
+    this.activeSection = 'crypto'; // 'crypto' | 'xauusd'
     this.geometryMode = 'ATR'; // 'ATR' | 'MANUAL'
     this.manualTpPrice = null;
     this.manualSlPrice = null;
@@ -26,6 +28,9 @@ class SwarmScalperApp {
     this.bybitBroker = new BybitTestBroker();
     this.activeBrokerType = this._loadActiveBrokerType();
     this.modalBrokerType = this.activeBrokerType;
+    this.xauusdTerminal = new XauusdTerminal({
+      showToast: (msg, type) => this.showToast(msg, type)
+    });
 
     // Initialize SwarmEngine & PaperExecutionEngine
     this.swarmEngine = new SwarmEngine({
@@ -67,6 +72,41 @@ class SwarmScalperApp {
     this.latestReports = {};
   }
 
+  _bindSectionSwitcher() {
+    const btnCrypto = document.getElementById('btn-section-crypto');
+    const btnXau = document.getElementById('btn-section-xauusd');
+    const cryptoWs = document.getElementById('crypto-workspace');
+    const xauWs = document.getElementById('xauusd-workspace');
+    const mobDock = document.getElementById('mobile-quick-trade-dock');
+    const mobNav = document.getElementById('mobile-bottom-nav');
+
+    const switchTo = (section) => {
+      this.activeSection = section;
+      const isXau = section === 'xauusd';
+      if (btnCrypto) {
+        btnCrypto.classList.toggle('active', !isXau);
+        btnCrypto.setAttribute('aria-selected', String(!isXau));
+      }
+      if (btnXau) {
+        btnXau.classList.toggle('active', isXau);
+        btnXau.setAttribute('aria-selected', String(isXau));
+      }
+      if (cryptoWs) cryptoWs.classList.toggle('hidden', isXau);
+      if (xauWs) xauWs.classList.toggle('hidden', !isXau);
+      if (mobDock) mobDock.classList.toggle('hidden', isXau);
+      if (mobNav) mobNav.classList.toggle('hidden', isXau);
+
+      if (isXau) {
+        this.xauusdTerminal.onShow();
+      } else if (this.chart) {
+        requestAnimationFrame(() => this.chart.resize());
+      }
+    };
+
+    if (btnCrypto) btnCrypto.addEventListener('click', () => switchTo('crypto'));
+    if (btnXau) btnXau.addEventListener('click', () => switchTo('xauusd'));
+  }
+
   _loadActiveBrokerType() {
     try {
       const saved = typeof localStorage !== 'undefined' ? localStorage.getItem(BROKER_TYPE_KEY) : null;
@@ -96,6 +136,7 @@ class SwarmScalperApp {
 
   async init() {
     this.bindUIEvents();
+    this._bindSectionSwitcher();
     this.syncControlsFromEngineState();
 
     // Start market feed (probes Binance 15m live REST/WS, falls back to GBM simulator seamlessly)

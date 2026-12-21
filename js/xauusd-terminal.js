@@ -1,19 +1,17 @@
 /**
- * @fileoverview XAUUSD 5M Autonomous Swarm & MT5 Demo Forex Terminal Controller
- * - Live 5m Gold candles (MT5 MetaApi broker feed when connected, or Binance PAXGUSDT / Bybit XAUTUSDT fallback)
- * - 5-Agent SwarmEngine evaluation on 5m timeframe
- * - Authentic Forex Lot Sizing (1.00 lot = 100 oz, 1 pip = $0.10, Auto-Lot by Risk %)
- * - MetaApi Cloud MT5 Demo execution + Local Forex Demo Simulator
+ * @fileoverview XAUUSD 5M Signal & Trade Suggestion Terminal (Read-Only, Zero Execution/Simulator)
+ * - Live 5m & 15m Gold feed (Binance Vision PAXGUSDT 1:1 troy oz spot-gold proxy + WebSocket, with optional MT5 Broker Price Offset)
+ * - 5-Agent SwarmEngine evaluation on confirmed/live 5m Gold candles + 15m Trend Filter
+ * - Copy-ready Entry, Stop-Loss (SL), TP1 & TP2 levels with Forex Lot-Size Risk Calculator
  */
 
 import { INDICATORS } from './market-feed.js?v=24';
 import { SwarmEngine } from './swarm-engine.js?v=29';
 import { CandlestickChart } from './chart-renderer.js?v=12';
-import { Mt5MetaApiBroker } from './mt5-metaapi-broker.js?v=1';
 
-const XAU_SIM_STORAGE_KEY = 'SWARM_XAUUSD_SIM_V1';
-const CONTRACT_SIZE = 100; // 1.00 Standard Lot of XAUUSD = 100 troy oz
-const PIP_SIZE = 0.10;     // 1 pip on XAUUSD = $0.10 price move
+const XAU_PREFS_KEY = 'SWARM_XAUUSD_SIGNAL_PREFS_V2';
+const CONTRACT_SIZE = 100; // 1.00 Standard Lot = 100 troy oz
+const PIP_SIZE = 0.10;     // 1 pip on XAUUSD = $0.10 move
 const FIVE_MIN_MS = 5 * 60 * 1000;
 
 function r2(val) {
@@ -24,7 +22,6 @@ function r2(val) {
 export class XauusdTerminal {
   constructor({ showToast }) {
     this.showToast = showToast || (() => {});
-    this.mt5Broker = new Mt5MetaApiBroker();
     this.swarmEngine = new SwarmEngine({
       leverage: 100,
       slAtrMult: 1.5,
@@ -34,66 +31,58 @@ export class XauusdTerminal {
 
     this.chart = null;
     this.candles = [];
+    this.trend15m = { trend: 'NEUTRAL', ema21: 0, ema50: 0 };
     this.analysis = null;
     this.report = null;
     this.feedLabel = 'CONNECTING 5M GOLD...';
-    this.quote = { bid: 0, ask: 0, mid: 0, spreadPips: 2.5 };
+    this.livePrice = 0;
     this.ws = null;
     this.pollTimer = null;
     this.countdownTimer = null;
     this.initialized = false;
-    this.activeBlotterTab = 'positions';
+    this.signalLog = [];
+    this.lastLoggedBarTime = 0;
 
-    // Order Ticket State
-    this.lotSize = 0.10;
-    this.riskPct = 1.0;
-    this.leverage = 100;
-    this.slAtrMult = 1.5;
-    this.tpAtrMult = 2.5;
-    this.selectedSide = 'AUTO'; // 'AUTO' | 'BUY' | 'SELL'
-
-    // Local Forex Sim Account State (used when MT5 Demo is not connected)
-    this.simState = this._loadSimState();
-    // Live MT5 Account Mirror (used when MT5 Demo IS connected)
-    this.mt5State = {
-      balance: 10000,
-      equity: 10000,
-      freeMargin: 10000,
-      leverage: 100,
-      broker: 'MT5 Demo',
-      positions: [],
-      history: []
-    };
+    // User calculator & offset preferences
+    const prefs = this._loadPrefs();
+    this.accountBalance = prefs.accountBalance;
+    this.riskPct = prefs.riskPct;
+    this.slAtrMult = prefs.slAtrMult;
+    this.tpAtrMult = prefs.tpAtrMult;
+    this.priceOffset = prefs.priceOffset; // Optional MT5 broker spread/basis offset ($)
   }
 
-  _loadSimState() {
+  _loadPrefs() {
     try {
-      const raw = localStorage.getItem(XAU_SIM_STORAGE_KEY);
+      const raw = localStorage.getItem(XAU_PREFS_KEY);
       if (raw) {
-        const parsed = JSON.parse(raw);
-        if (parsed && typeof parsed.balance === 'number') {
-          return {
-            balance: parsed.balance,
-            leverage: parsed.leverage || 100,
-            positions: Array.isArray(parsed.positions) ? parsed.positions : [],
-            history: Array.isArray(parsed.history) ? parsed.history : []
-          };
-        }
+        const p = JSON.parse(raw);
+        return {
+          accountBalance: Number(p.accountBalance) > 0 ? Number(p.accountBalance) : 1000,
+          riskPct: Number(p.riskPct) > 0 ? Number(p.riskPct) : 1.0,
+          slAtrMult: Number(p.slAtrMult) > 0 ? Number(p.slAtrMult) : 1.5,
+          tpAtrMult: Number(p.tpAtrMult) > 0 ? Number(p.tpAtrMult) : 2.5,
+          priceOffset: Number.isFinite(Number(p.priceOffset)) ? Number(p.priceOffset) : 0
+        };
       }
     } catch {
       // Ignore storage errors
     }
-    return {
-      balance: 10000,
-      leverage: 100,
-      positions: [],
-      history: []
-    };
+    return { accountBalance: 1000, riskPct: 1.0, slAtrMult: 1.5, tpAtrMult: 2.5, priceOffset: 0 };
   }
 
-  _saveSimState() {
+  _savePrefs() {
     try {
-      localStorage.setItem(XAU_SIM_STORAGE_KEY, JSON.stringify(this.simState));
+      localStorage.setItem(
+        XAU_PREFS_KEY,
+        JSON.stringify({
+          accountBalance: this.accountBalance,
+          riskPct: this.riskPct,
+          slAtrMult: this.slAtrMult,
+          tpAtrMult: this.tpAtrMult,
+          priceOffset: this.priceOffset
+        })
+      );
     } catch {
       // Ignore quota errors
     }
@@ -108,24 +97,21 @@ export class XauusdTerminal {
 
     const canvas = document.getElementById('xau-candlestick-canvas');
     if (canvas) {
-      this.chart = new CandlestickChart(canvas, {
-        defaultVisibleBars: 72
-      });
+      this.chart = new CandlestickChart(canvas, { defaultVisibleBars: 72 });
     }
 
+    this._syncInputsFromPrefs();
     this._bindEvents();
-    this._updateMt5Badge();
-    await this.refreshData(true);
+    await this.refreshData();
 
-    // Poll MT5 / REST candles every 8s when active
+    // Refresh 15m trend & REST backup every 30s when visible
     this.pollTimer = setInterval(() => {
       const section = document.getElementById('xauusd-workspace');
       if (section && !section.classList.contains('hidden')) {
-        this.refreshData(false);
+        this._fetch15mTrend().then(() => this.renderAll());
       }
-    }, 8000);
+    }, 30000);
 
-    // 1-second 5m close countdown ticker
     this.countdownTimer = setInterval(() => this._updateCountdown(), 1000);
     this._updateCountdown();
   }
@@ -141,294 +127,94 @@ export class XauusdTerminal {
     }
   }
 
+  _syncInputsFromPrefs() {
+    const setVal = (id, v) => {
+      const el = document.getElementById(id);
+      if (el) el.value = v;
+    };
+    setVal('xau-calc-balance', this.accountBalance);
+    setVal('xau-calc-risk', this.riskPct);
+    setVal('xau-input-sl-atr', this.slAtrMult);
+    setVal('xau-input-tp-atr', this.tpAtrMult);
+    setVal('xau-input-offset', this.priceOffset);
+  }
+
   _bindEvents() {
-    // Lot Size input & presets
-    const lotInput = document.getElementById('xau-input-lots');
-    if (lotInput) {
-      lotInput.addEventListener('input', () => {
-        const v = Number(lotInput.value);
-        if (Number.isFinite(v) && v >= 0.01) {
-          this.lotSize = Number(v.toFixed(2));
-          this._highlightLotPreset();
-          this.renderOrderTicket();
+    const bindNum = (id, min, max, cb) => {
+      const el = document.getElementById(id);
+      if (!el) return;
+      el.addEventListener('input', () => {
+        const v = Number(el.value);
+        if (Number.isFinite(v) && v >= min && v <= max) {
+          cb(v);
+          this._savePrefs();
+          this.renderAll();
         }
       });
-    }
+    };
 
-    document.querySelectorAll('.xau-lot-preset').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        this.lotSize = Number(btn.dataset.lots || 0.10);
-        if (lotInput) lotInput.value = this.lotSize.toFixed(2);
-        this._highlightLotPreset();
-        this.renderOrderTicket();
-      });
+    bindNum('xau-calc-balance', 10, 10000000, (v) => { this.accountBalance = v; });
+    bindNum('xau-calc-risk', 0.1, 20, (v) => { this.riskPct = v; });
+    bindNum('xau-input-offset', -250, 250, (v) => { this.priceOffset = v; });
+
+    bindNum('xau-input-sl-atr', 0.5, 6, (v) => {
+      this.slAtrMult = v;
+      this.swarmEngine.updateConfig({ slAtrMult: v });
+      this._evaluateSwarm();
+    });
+    bindNum('xau-input-tp-atr', 0.8, 10, (v) => {
+      this.tpAtrMult = v;
+      this.swarmEngine.updateConfig({ tpAtrMult: v });
+      this._evaluateSwarm();
     });
 
-    // Auto-Lot by Risk %
-    const riskInput = document.getElementById('xau-input-risk-pct');
-    const btnAutoLot = document.getElementById('xau-btn-auto-lot');
-    if (riskInput) {
-      riskInput.addEventListener('input', () => {
-        const v = Number(riskInput.value);
-        if (Number.isFinite(v) && v > 0 && v <= 20) this.riskPct = v;
-      });
-    }
-    if (btnAutoLot) {
-      btnAutoLot.addEventListener('click', () => this.applyAutoLotByRisk());
-    }
-
-    // SL / TP ATR Mult & Leverage
-    const slInput = document.getElementById('xau-input-sl-atr');
-    const tpInput = document.getElementById('xau-input-tp-atr');
-    const levSelect = document.getElementById('xau-select-leverage');
-    if (slInput) {
-      slInput.addEventListener('change', () => {
-        const v = Math.max(0.5, Math.min(6, Number(slInput.value) || 1.5));
-        this.slAtrMult = v;
-        this.swarmEngine.updateConfig({ slAtrMult: v });
-        this._evaluateSwarm();
-        this.renderAll();
-      });
-    }
-    if (tpInput) {
-      tpInput.addEventListener('change', () => {
-        const v = Math.max(0.8, Math.min(10, Number(tpInput.value) || 2.5));
-        this.tpAtrMult = v;
-        this.swarmEngine.updateConfig({ tpAtrMult: v });
-        this._evaluateSwarm();
-        this.renderAll();
-      });
-    }
-    if (levSelect) {
-      levSelect.addEventListener('change', () => {
-        this.leverage = Number(levSelect.value) || 100;
-        this.simState.leverage = this.leverage;
-        this._saveSimState();
-        this.renderAll();
-      });
-    }
-
-    // Trade Execution Buttons
-    const btnBuy = document.getElementById('xau-btn-buy');
-    const btnSell = document.getElementById('xau-btn-sell');
     const btnScan = document.getElementById('xau-btn-scan');
-    const btnCloseAll = document.getElementById('xau-btn-close-all');
-    const btnResetSim = document.getElementById('xau-btn-reset-sim');
-
-    if (btnBuy) btnBuy.addEventListener('click', () => this.executeOrder('BUY'));
-    if (btnSell) btnSell.addEventListener('click', () => this.executeOrder('SELL'));
     if (btnScan) {
       btnScan.addEventListener('click', async () => {
-        await this.refreshData(true);
-        this.showToast(`XAUUSD 5M Swarm Scanned • ${this.report?.action || 'WAIT'} (${this.report?.confidence || 0}%)`, 'info');
-      });
-    }
-    if (btnCloseAll) btnCloseAll.addEventListener('click', () => this.closeAllPositions());
-    if (btnResetSim) {
-      btnResetSim.addEventListener('click', () => {
-        if (this.mt5Broker.isEnabled()) {
-          this.showToast('Reset Sim only applies in Local Forex Sim mode.', 'info');
-          return;
-        }
-        this.simState = { balance: 10000, leverage: this.leverage, positions: [], history: [] };
-        this._saveSimState();
-        this.renderAll();
-        this.showToast('XAUUSD Local Forex Demo reset to $10,000.00', 'success');
+        await this.refreshData();
+        const sig = this._getSuggestion();
+        this.showToast(`XAUUSD 5M Scanned • ${sig.action} (${sig.confidence}%)`, 'info');
       });
     }
 
-    // Blotter tabs
-    document.querySelectorAll('.xau-blotter-tab').forEach((tab) => {
-      tab.addEventListener('click', () => {
-        this.activeBlotterTab = tab.dataset.tab || 'positions';
-        document.querySelectorAll('.xau-blotter-tab').forEach((t) =>
-          t.classList.toggle('active', t === tab)
-        );
-        const posWrap = document.getElementById('xau-positions-wrap');
-        const histWrap = document.getElementById('xau-history-wrap');
-        if (posWrap) posWrap.classList.toggle('hidden', this.activeBlotterTab !== 'positions');
-        if (histWrap) histWrap.classList.toggle('hidden', this.activeBlotterTab !== 'history');
+    // One-click copy for Entry / SL / TP1 / TP2 / Full Trade Setup
+    document.querySelectorAll('.xau-copy-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const targetId = btn.dataset.copyTarget;
+        const text = targetId ? document.getElementById(targetId)?.textContent?.trim() : '';
+        if (!text || text === '--') return;
+        navigator.clipboard?.writeText(text.replace(/[^0-9.\-]/g, '') || text).catch(() => {});
+        this.showToast(`Copied ${btn.dataset.copyLabel || 'value'}: ${text}`, 'success');
       });
     });
 
-    // Positions table close delegation
-    const posBody = document.getElementById('xau-positions-body');
-    if (posBody) {
-      posBody.addEventListener('click', (e) => {
-        const btn = e.target.closest('.xau-close-pos-btn');
-        if (btn && btn.dataset.posId) {
-          this.closePosition(btn.dataset.posId);
-        }
-      });
-    }
-
-    // MT5 MetaApi Modal Controls
-    const btnOpenMt5 = document.getElementById('xau-btn-mt5-config');
-    const modal = document.getElementById('mt5-modal');
-    const btnCloseModal = document.getElementById('btn-close-mt5-modal');
-    const btnTestMt5 = document.getElementById('btn-test-mt5');
-    const btnSaveMt5 = document.getElementById('btn-save-mt5');
-    const btnDisableMt5 = document.getElementById('btn-disable-mt5');
-
-    if (btnOpenMt5 && modal) {
-      btnOpenMt5.addEventListener('click', () => {
-        const cfg = this.mt5Broker.config;
-        const elToken = document.getElementById('input-mt5-token');
-        const elAcc = document.getElementById('input-mt5-account-id');
-        const elReg = document.getElementById('select-mt5-region');
-        const elSym = document.getElementById('input-mt5-symbol');
-        if (elToken) elToken.value = cfg.token || '';
-        if (elAcc) elAcc.value = cfg.accountId || '';
-        if (elReg) elReg.value = cfg.region || 'new-york';
-        if (elSym) elSym.value = cfg.symbol || 'XAUUSD';
-        const statusEl = document.getElementById('mt5-modal-status');
-        if (statusEl) statusEl.textContent = this.mt5Broker.isEnabled()
-          ? `Connected to ${this.mt5State.broker} (${cfg.symbol} • ${cfg.region})`
-          : 'Currently using Local XAUUSD Forex Simulator ($10,000 Demo).';
-        modal.classList.remove('hidden');
-      });
-    }
-
-    if (btnCloseModal && modal) {
-      btnCloseModal.addEventListener('click', () => modal.classList.add('hidden'));
-    }
-    if (modal) {
-      modal.addEventListener('click', (e) => {
-        if (e.target === modal) modal.classList.add('hidden');
-      });
-    }
-
-    const readModalInputs = () => ({
-      token: document.getElementById('input-mt5-token')?.value.trim() || '',
-      accountId: document.getElementById('input-mt5-account-id')?.value.trim() || '',
-      region: document.getElementById('select-mt5-region')?.value || 'new-york',
-      symbol: document.getElementById('input-mt5-symbol')?.value.trim() || 'XAUUSD'
-    });
-
-    if (btnTestMt5) {
-      btnTestMt5.addEventListener('click', async () => {
-        const statusEl = document.getElementById('mt5-modal-status');
-        const creds = readModalInputs();
-        if (statusEl) statusEl.textContent = 'Testing MetaApi Cloud MT5 connection...';
-        try {
-          const acct = await this.mt5Broker.testConnection(creds);
-          if (statusEl) {
-            statusEl.textContent = `Connected! ${acct.broker} #${acct.login} | Equity: $${acct.equity.toFixed(2)} | Lev 1:${acct.leverage}`;
-          }
-          this.showToast(`MT5 Demo verified (${acct.broker})`, 'success');
-        } catch (err) {
-          if (statusEl) statusEl.textContent = `Connection failed: ${err.message}`;
-          this.showToast(`MT5 Error: ${err.message}`, 'error');
-        }
-      });
-    }
-
-    if (btnSaveMt5) {
-      btnSaveMt5.addEventListener('click', async () => {
-        const statusEl = document.getElementById('mt5-modal-status');
-        const creds = readModalInputs();
-        if (!creds.token || !creds.accountId) {
-          if (statusEl) statusEl.textContent = 'Please enter both MetaApi Token and MT5 Account ID.';
-          return;
-        }
-        if (statusEl) statusEl.textContent = 'Connecting MT5 Demo account...';
-        try {
-          const acct = await this.mt5Broker.testConnection(creds);
-          this.mt5Broker.saveConfig({ ...creds, enabled: true });
-          this.leverage = acct.leverage || 100;
-          this._updateMt5Badge();
-          await this.refreshData(true);
-          if (modal) modal.classList.add('hidden');
-          this.showToast(`MT5 Demo Connected (${acct.broker} • ${creds.symbol})`, 'success');
-        } catch (err) {
-          if (statusEl) statusEl.textContent = `Failed: ${err.message}`;
-          this.showToast(`MT5 Connection Failed: ${err.message}`, 'error');
-        }
-      });
-    }
-
-    if (btnDisableMt5) {
-      btnDisableMt5.addEventListener('click', async () => {
-        this.mt5Broker.saveConfig({ ...this.mt5Broker.config, enabled: false });
-        this._updateMt5Badge();
-        await this.refreshData(true);
-        if (modal) modal.classList.add('hidden');
-        this.showToast('Switched XAUUSD 5M to Local Forex Demo Simulator', 'info');
+    const btnCopyAll = document.getElementById('xau-btn-copy-setup');
+    if (btnCopyAll) {
+      btnCopyAll.addEventListener('click', () => {
+        const s = this._getSuggestion();
+        const summary = [
+          `XAUUSD 5M | ${s.action} (${s.confidence}%)`,
+          `Entry: ${s.entry.toFixed(2)}`,
+          `SL: ${s.sl.toFixed(2)} (${s.slPips.toFixed(0)} pips)`,
+          `TP1: ${s.tp1.toFixed(2)} (${s.tp1Pips.toFixed(0)} pips)`,
+          `TP2: ${s.tp2.toFixed(2)} (${s.tp2Pips.toFixed(0)} pips)`,
+          `Suggested Lot: ${s.suggestedLots.toFixed(2)} (${this.riskPct}% risk = $${s.riskBudget.toFixed(2)})`
+        ].join('\n');
+        navigator.clipboard?.writeText(summary).catch(() => {});
+        this.showToast('Copied full XAUUSD 5M Entry / SL / TP setup to clipboard', 'success');
       });
     }
   }
 
-  _updateMt5Badge() {
-    const label = document.getElementById('xau-mt5-status-label');
-    const btn = document.getElementById('xau-btn-mt5-config');
-    if (!label || !btn) return;
-    if (this.mt5Broker.isEnabled()) {
-      label.textContent = `MT5 Demo: ${this.mt5Broker.config.symbol}`;
-      btn.classList.add('connected');
-    } else {
-      label.textContent = 'Connect MT5 Demo';
-      btn.classList.remove('connected');
-    }
+  async refreshData() {
+    await Promise.all([this._fetchLiveGold5m(), this._fetch15mTrend()]);
+    this._connectGoldWs();
+    this._evaluateSwarm();
+    this.renderAll();
   }
 
-  async refreshData(forceCandles = false) {
-    try {
-      if (this.mt5Broker.isEnabled()) {
-        this._closeWs();
-        const [synced, quote, candles] = await Promise.all([
-          this.mt5Broker.syncAccountAndPositions(),
-          this.mt5Broker.fetchLiveQuote().catch(() => null),
-          forceCandles || this.candles.length < 30
-            ? this.mt5Broker.fetch5mCandles(120).catch(() => null)
-            : Promise.resolve(null)
-        ]);
-
-        if (synced) {
-          this.mt5State = {
-            balance: synced.account.balance,
-            equity: synced.account.equity,
-            freeMargin: synced.account.freeMargin,
-            leverage: synced.account.leverage || 100,
-            broker: synced.account.broker,
-            positions: synced.positions,
-            history: synced.closedDeals
-          };
-          this.leverage = this.mt5State.leverage;
-        }
-        if (Array.isArray(candles) && candles.length >= 20) {
-          this.candles = candles;
-          this.feedLabel = `MT5 LIVE 5M (${this.mt5Broker.config.symbol})`;
-        } else if (this.candles.length < 20) {
-          await this._fetchFallbackGold5m();
-        }
-        if (quote && quote.mid > 0) {
-          this.quote = quote;
-          this._applyLivePriceToLastCandle(quote.mid);
-        }
-      } else {
-        if (forceCandles || this.candles.length < 30) {
-          await this._fetchFallbackGold5m();
-          this._connectGoldWs();
-        }
-      }
-
-      this._evaluateSwarm();
-      if (!this.mt5Broker.isEnabled()) {
-        this._updateSimPositionsOnTick();
-      }
-      this.renderAll();
-    } catch (err) {
-      console.warn('[XAUUSD 5M] Refresh warning:', err.message);
-      if (this.candles.length < 20) {
-        await this._fetchFallbackGold5m();
-        this._evaluateSwarm();
-        this.renderAll();
-      }
-    }
-  }
-
-  async _fetchFallbackGold5m() {
-    // 1. Binance Vision PAXGUSDT 5m (tracks spot XAUUSD 24/7 with zero API keys)
+  async _fetchLiveGold5m() {
+    // Binance Vision PAXGUSDT 5m (1:1 physical gold troy oz proxy, CORS *, zero API key)
     try {
       const res = await fetch('https://data-api.binance.vision/api/v3/klines?symbol=PAXGUSDT&interval=5m&limit=120');
       if (res.ok) {
@@ -443,19 +229,17 @@ export class XauusdTerminal {
             volume: Number(k[5]),
             isClosed: idx < raw.length - 1
           }));
-          const last = this.candles[this.candles.length - 1].close;
-          this.quote = { bid: r2(last - 0.12), ask: r2(last + 0.13), mid: r2(last), spreadPips: 2.5 };
-          this.feedLabel = 'LIVE 5M GOLD FEED (PAXG Proxy • Connect MT5 for Broker Feed)';
+          this.livePrice = this.candles[this.candles.length - 1].close;
+          this.feedLabel = 'LIVE 5M GOLD SPOT (PAXG 1:1 oz)';
           return;
         }
       }
     } catch {
-      // Try Bybit XAUTUSDT fallback
+      // Try Bybit XAUTUSDT fallback (works in non-US regions like UAE)
     }
 
-    // 2. Bybit XAUTUSDT 5m fallback
     try {
-      const res = await fetch('https://api-demo.bybit.com/v5/market/kline?category=linear&symbol=XAUTUSDT&interval=5&limit=120');
+      const res = await fetch('https://api.bybit.com/v5/market/kline?category=linear&symbol=XAUTUSDT&interval=5&limit=120');
       if (res.ok) {
         const json = await res.json();
         const list = json?.result?.list;
@@ -470,33 +254,36 @@ export class XauusdTerminal {
             volume: Number(k[5]),
             isClosed: idx < ordered.length - 1
           }));
-          const last = this.candles[this.candles.length - 1].close;
-          this.quote = { bid: r2(last - 0.12), ask: r2(last + 0.13), mid: r2(last), spreadPips: 2.5 };
-          this.feedLabel = 'LIVE 5M GOLD FEED (XAUT Proxy)';
+          this.livePrice = this.candles[this.candles.length - 1].close;
+          this.feedLabel = 'LIVE 5M GOLD SPOT (XAUT 1:1 oz)';
           return;
         }
       }
     } catch {
-      // Fallback to synthetic 5m Gold candles if offline
+      this.feedLabel = 'FEED UNAVAILABLE — RETRYING...';
     }
+  }
 
-    // 3. Offline synthetic XAUUSD 5m fallback
-    if (this.candles.length < 30) {
-      const now = Math.floor(Date.now() / FIVE_MIN_MS) * FIVE_MIN_MS;
-      let p = 2640.0;
-      const out = [];
-      for (let i = 119; i >= 0; i--) {
-        const open = p;
-        const delta = (Math.sin(i * 0.25) * 0.9 + (Math.random() - 0.49) * 2.2);
-        const close = r2(open + delta);
-        const high = r2(Math.max(open, close) + Math.random() * 1.4);
-        const low = r2(Math.min(open, close) - Math.random() * 1.4);
-        out.push({ time: now - i * FIVE_MIN_MS, open, high, low, close, volume: Math.round(180 + Math.random() * 240), isClosed: i > 0 });
-        p = close;
-      }
-      this.candles = out;
-      this.quote = { bid: r2(p - 0.12), ask: r2(p + 0.13), mid: r2(p), spreadPips: 2.5 };
-      this.feedLabel = 'SIMULATED 5M XAUUSD FEED';
+  async _fetch15mTrend() {
+    try {
+      const res = await fetch('https://data-api.binance.vision/api/v3/klines?symbol=PAXGUSDT&interval=15m&limit=65');
+      if (!res.ok) return;
+      const raw = await res.json();
+      if (!Array.isArray(raw) || raw.length < 52) return;
+      const closes = raw.map((k) => Number(k[4]));
+      const ema21Arr = INDICATORS.calcEMA(closes, 21);
+      const ema50Arr = INDICATORS.calcEMA(closes, 50);
+      const last = closes[closes.length - 1];
+      const e21 = ema21Arr[ema21Arr.length - 1];
+      const e50 = ema50Arr[ema50Arr.length - 1];
+      const trend = last > e50 && e21 > e50
+        ? 'BULLISH'
+        : last < e50 && e21 < e50
+          ? 'BEARISH'
+          : 'NEUTRAL';
+      this.trend15m = { trend, ema21: e21, ema50: e50 };
+    } catch {
+      // Keep previous trend
     }
   }
 
@@ -505,7 +292,6 @@ export class XauusdTerminal {
     try {
       const ws = new WebSocket('wss://stream.binance.com:9443/ws/paxgusdt@kline_5m');
       ws.onmessage = (ev) => {
-        if (this.mt5Broker.isEnabled()) return;
         try {
           const msg = JSON.parse(ev.data);
           const k = msg?.k;
@@ -527,15 +313,14 @@ export class XauusdTerminal {
             this.candles.push(bar);
             if (this.candles.length > 120) this.candles.shift();
           }
-          this.quote = { bid: r2(bar.close - 0.12), ask: r2(bar.close + 0.13), mid: r2(bar.close), spreadPips: 2.5 };
+          this.livePrice = bar.close;
           this._evaluateSwarm();
-          this._updateSimPositionsOnTick();
           const section = document.getElementById('xauusd-workspace');
           if (section && !section.classList.contains('hidden')) {
             this.renderAll();
           }
         } catch {
-          // Ignore malformed WS message
+          // Ignore malformed frame
         }
       };
       ws.onclose = () => { this.ws = null; };
@@ -544,21 +329,6 @@ export class XauusdTerminal {
     } catch {
       this.ws = null;
     }
-  }
-
-  _closeWs() {
-    if (this.ws) {
-      try { this.ws.close(); } catch {}
-      this.ws = null;
-    }
-  }
-
-  _applyLivePriceToLastCandle(price) {
-    if (!this.candles.length || !price) return;
-    const last = this.candles[this.candles.length - 1];
-    last.close = price;
-    if (price > last.high) last.high = price;
-    if (price < last.low) last.low = price;
   }
 
   _evaluateSwarm() {
@@ -572,228 +342,87 @@ export class XauusdTerminal {
     };
     this.analysis = INDICATORS.analyzePair('XAUUSD', this.candles, stats);
     this.report = this.swarmEngine.evaluateAllPairs({ XAUUSD: this.analysis }).XAUUSD;
-  }
 
-  _getAccountMetrics() {
-    if (this.mt5Broker.isEnabled()) {
-      const openPnl = this.mt5State.positions.reduce((s, p) => s + Number(p.profit || 0), 0);
-      return {
-        balance: this.mt5State.balance,
-        equity: this.mt5State.equity,
-        freeMargin: this.mt5State.freeMargin,
-        unrealizedPnl: openPnl,
-        leverage: this.mt5State.leverage || 100,
-        positions: this.mt5State.positions,
-        history: this.mt5State.history
-      };
+    // Record confirmed BUY/SELL signal once per 5m bar
+    const latestBar = this.candles[this.candles.length - 1];
+    const s = this._getSuggestion();
+    if (
+      latestBar &&
+      latestBar.time !== this.lastLoggedBarTime &&
+      (s.action === 'BUY' || s.action === 'SELL') &&
+      s.confidence >= 68
+    ) {
+      this.lastLoggedBarTime = latestBar.time;
+      this.signalLog.unshift({
+        time: Date.now(),
+        action: s.action,
+        confidence: s.confidence,
+        entry: s.entry,
+        sl: s.sl,
+        tp1: s.tp1,
+        tp2: s.tp2,
+        lots: s.suggestedLots,
+        trendAligned: s.trendAligned
+      });
+      if (this.signalLog.length > 20) this.signalLog.pop();
     }
-
-    const unrealized = this.simState.positions.reduce((s, p) => s + Number(p.profit || 0), 0);
-    const usedMargin = this.simState.positions.reduce((s, p) => s + Number(p.marginUsed || 0), 0);
-    const equity = this.simState.balance + unrealized;
-    return {
-      balance: this.simState.balance,
-      equity,
-      freeMargin: Math.max(0, equity - usedMargin),
-      unrealizedPnl: unrealized,
-      leverage: this.leverage,
-      positions: this.simState.positions,
-      history: this.simState.history
-    };
   }
 
-  _computeForexOrderGeometry(side) {
-    const price = this.quote.mid || this.analysis?.price || 2640;
-    const entryPrice = side === 'SELL' ? (this.quote.bid || price) : (this.quote.ask || price);
-    const atr = Math.max(this.analysis?.atr || 2.5, 0.8);
+  _getSuggestion() {
+    const basePrice = (this.livePrice || this.analysis?.price || 0) + this.priceOffset;
+    const atr = Math.max(this.analysis?.atr || 2.0, 0.6);
+    const rawAction = this.report?.action === 'LONG' ? 'BUY' : this.report?.action === 'SHORT' ? 'SELL' : 'WAIT';
+    const confidence = this.report?.confidence || 0;
+
+    // Check 15m higher-timeframe trend alignment
+    const t15 = this.trend15m.trend;
+    const trendAligned =
+      (rawAction === 'BUY' && t15 !== 'BEARISH') ||
+      (rawAction === 'SELL' && t15 !== 'BULLISH');
+
+    // Preview geometry in signal direction (or 15m trend direction when WAIT so user can still see levels)
+    const dirSide = rawAction !== 'WAIT' ? rawAction : (t15 === 'BEARISH' ? 'SELL' : 'BUY');
     const slDist = r2(atr * this.slAtrMult);
-    const tpDist = r2(atr * this.tpAtrMult);
-    const slPrice = r2(side === 'SELL' ? entryPrice + slDist : entryPrice - slDist);
-    const tpPrice = r2(side === 'SELL' ? entryPrice - tpDist : entryPrice + tpDist);
+    const tp1Dist = r2(atr * Math.max(1.2, this.tpAtrMult * 0.6));
+    const tp2Dist = r2(atr * this.tpAtrMult);
 
-    const lots = Math.max(0.01, Number(this.lotSize.toFixed(2)));
-    const ounces = lots * CONTRACT_SIZE;
-    const notionalUsd = ounces * entryPrice;
-    const lev = this.mt5Broker.isEnabled() ? (this.mt5State.leverage || 100) : this.leverage;
-    const requiredMargin = notionalUsd / Math.max(1, lev);
-    const pipValue = lots * CONTRACT_SIZE * PIP_SIZE; // e.g., 0.10 lot = $1.00 / pip
+    const entry = r2(basePrice);
+    const sl = r2(dirSide === 'SELL' ? entry + slDist : entry - slDist);
+    const tp1 = r2(dirSide === 'SELL' ? entry - tp1Dist : entry + tp1Dist);
+    const tp2 = r2(dirSide === 'SELL' ? entry - tp2Dist : entry + tp2Dist);
+
     const slPips = slDist / PIP_SIZE;
-    const tpPips = tpDist / PIP_SIZE;
-    const riskUsd = slDist * ounces;
-    const rewardUsd = tpDist * ounces;
-    const rr = slDist > 0 ? tpDist / slDist : 0;
+    const tp1Pips = tp1Dist / PIP_SIZE;
+    const tp2Pips = tp2Dist / PIP_SIZE;
+    const rr = slDist > 0 ? tp2Dist / slDist : 0;
+
+    const riskBudget = this.accountBalance * (this.riskPct / 100);
+    const rawLots = slDist > 0 ? riskBudget / (slDist * CONTRACT_SIZE) : 0.01;
+    const suggestedLots = Number(Math.max(0.01, Math.min(50, Math.floor(rawLots * 100) / 100)).toFixed(2));
+    const pipValue = suggestedLots * CONTRACT_SIZE * PIP_SIZE;
+    const rewardTp1Usd = tp1Dist * suggestedLots * CONTRACT_SIZE;
+    const rewardTp2Usd = tp2Dist * suggestedLots * CONTRACT_SIZE;
 
     return {
-      side,
-      entryPrice,
-      slPrice,
-      tpPrice,
-      slDist,
-      tpDist,
+      action: rawAction,
+      dirSide,
+      confidence,
+      trendAligned,
+      t15,
+      entry,
+      sl,
+      tp1,
+      tp2,
       slPips,
-      tpPips,
-      lots,
-      ounces,
-      notionalUsd,
-      requiredMargin,
-      pipValue,
-      riskUsd,
-      rewardUsd,
+      tp1Pips,
+      tp2Pips,
       rr,
-      leverage: lev
+      riskBudget,
+      suggestedLots,
+      pipValue,
+      rewardTp1Usd,
+      rewardTp2Usd
     };
-  }
-
-  applyAutoLotByRisk() {
-    const acct = this._getAccountMetrics();
-    const atr = Math.max(this.analysis?.atr || 2.5, 0.8);
-    const slDist = atr * this.slAtrMult;
-    const riskBudgetUsd = acct.equity * (this.riskPct / 100);
-    const rawLots = riskBudgetUsd / (slDist * CONTRACT_SIZE);
-    const clamped = Math.max(0.01, Math.min(50, Math.floor(rawLots * 100) / 100));
-    this.lotSize = Number(clamped.toFixed(2));
-    const lotInput = document.getElementById('xau-input-lots');
-    if (lotInput) lotInput.value = this.lotSize.toFixed(2);
-    this._highlightLotPreset();
-    this.renderOrderTicket();
-    this.showToast(`Auto-Lot set to ${this.lotSize.toFixed(2)} lots (${this.riskPct}% risk = $${riskBudgetUsd.toFixed(2)})`, 'info');
-  }
-
-  _highlightLotPreset() {
-    document.querySelectorAll('.xau-lot-preset').forEach((btn) => {
-      btn.classList.toggle('active', Math.abs(Number(btn.dataset.lots) - this.lotSize) < 0.001);
-    });
-  }
-
-  async executeOrder(side) {
-    const geom = this._computeForexOrderGeometry(side);
-    const acct = this._getAccountMetrics();
-
-    if (geom.requiredMargin > acct.freeMargin) {
-      this.showToast(`Insufficient free margin ($${acct.freeMargin.toFixed(2)} < $${geom.requiredMargin.toFixed(2)} required)`, 'error');
-      return;
-    }
-
-    if (this.mt5Broker.isEnabled()) {
-      try {
-        this.showToast(`Sending MT5 ${side} ${geom.lots.toFixed(2)} lots ${this.mt5Broker.config.symbol}...`, 'info');
-        const res = await this.mt5Broker.submitMarketOrder({
-          side,
-          lots: geom.lots,
-          slPrice: geom.slPrice,
-          tpPrice: geom.tpPrice,
-          comment: 'SWARM_5M'
-        });
-        this.showToast(`MT5 Executed: ${side} ${res.lots.toFixed(2)} lots ${res.symbol} (ID: ${res.orderId})`, 'success');
-        await this.refreshData(false);
-      } catch (err) {
-        this.showToast(`MT5 Order Failed: ${err.message}`, 'error');
-      }
-      return;
-    }
-
-    // Local Forex Sim Execution
-    const pos = {
-      id: `xau_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
-      symbol: 'XAUUSD',
-      side,
-      lots: geom.lots,
-      entryPrice: geom.entryPrice,
-      currentPrice: geom.entryPrice,
-      slPrice: geom.slPrice,
-      tpPrice: geom.tpPrice,
-      marginUsed: r2(geom.requiredMargin),
-      profit: 0,
-      openTime: Date.now(),
-      source: 'LOCAL_SIM'
-    };
-    this.simState.positions.unshift(pos);
-    this._saveSimState();
-    this.renderAll();
-    this.showToast(`Opened XAUUSD ${side} ${geom.lots.toFixed(2)} lots @ $${geom.entryPrice.toFixed(2)}`, 'success');
-  }
-
-  _updateSimPositionsOnTick() {
-    if (!this.simState.positions.length || !this.quote.mid) return;
-    const toClose = [];
-    for (const pos of this.simState.positions) {
-      const mark = pos.side === 'BUY' ? (this.quote.bid || this.quote.mid) : (this.quote.ask || this.quote.mid);
-      pos.currentPrice = r2(mark);
-      const diff = pos.side === 'BUY' ? (mark - pos.entryPrice) : (pos.entryPrice - mark);
-      pos.profit = r2(diff * pos.lots * CONTRACT_SIZE);
-
-      if (pos.side === 'BUY') {
-        if (pos.tpPrice && mark >= pos.tpPrice) toClose.push({ id: pos.id, price: pos.tpPrice, reason: 'TP_HIT' });
-        else if (pos.slPrice && mark <= pos.slPrice) toClose.push({ id: pos.id, price: pos.slPrice, reason: 'SL_HIT' });
-      } else {
-        if (pos.tpPrice && mark <= pos.tpPrice) toClose.push({ id: pos.id, price: pos.tpPrice, reason: 'TP_HIT' });
-        else if (pos.slPrice && mark >= pos.slPrice) toClose.push({ id: pos.id, price: pos.slPrice, reason: 'SL_HIT' });
-      }
-    }
-    for (const item of toClose) {
-      this._closeSimPosition(item.id, item.price, item.reason);
-    }
-  }
-
-  _closeSimPosition(posId, exitPriceOverride = null, reason = 'MANUAL') {
-    const idx = this.simState.positions.findIndex((p) => p.id === posId);
-    if (idx === -1) return;
-    const pos = this.simState.positions[idx];
-    const exitPrice = r2(exitPriceOverride ?? pos.currentPrice ?? pos.entryPrice);
-    const diff = pos.side === 'BUY' ? (exitPrice - pos.entryPrice) : (pos.entryPrice - exitPrice);
-    const pnl = r2(diff * pos.lots * CONTRACT_SIZE);
-
-    this.simState.balance = r2(this.simState.balance + pnl);
-    this.simState.history.unshift({
-      id: pos.id,
-      symbol: pos.symbol,
-      side: pos.side,
-      lots: pos.lots,
-      entryPrice: pos.entryPrice,
-      exitPrice,
-      pnl,
-      closedAt: Date.now(),
-      reason
-    });
-    if (this.simState.history.length > 100) this.simState.history.pop();
-    this.simState.positions.splice(idx, 1);
-    this._saveSimState();
-  }
-
-  async closePosition(posId) {
-    if (this.mt5Broker.isEnabled()) {
-      try {
-        await this.mt5Broker.closePosition(posId);
-        this.showToast(`Closed MT5 position #${posId}`, 'success');
-        await this.refreshData(false);
-      } catch (err) {
-        this.showToast(`MT5 Close Failed: ${err.message}`, 'error');
-      }
-      return;
-    }
-    this._closeSimPosition(posId, null, 'MANUAL');
-    this.renderAll();
-    this.showToast('Closed XAUUSD position', 'info');
-  }
-
-  async closeAllPositions() {
-    const acct = this._getAccountMetrics();
-    if (!acct.positions.length) return;
-    if (this.mt5Broker.isEnabled()) {
-      for (const pos of acct.positions) {
-        try {
-          await this.mt5Broker.closePosition(pos.id);
-        } catch (err) {
-          this.showToast(`MT5 Close #${pos.id} failed: ${err.message}`, 'error');
-        }
-      }
-      await this.refreshData(false);
-      this.showToast('Closed all MT5 XAUUSD positions', 'success');
-      return;
-    }
-    [...this.simState.positions].forEach((p) => this._closeSimPosition(p.id, null, 'CLOSE_ALL'));
-    this.renderAll();
-    this.showToast('Closed all XAUUSD positions', 'info');
   }
 
   _updateCountdown() {
@@ -810,12 +439,12 @@ export class XauusdTerminal {
     this.renderHeaderMetrics();
     this.renderSwarmPanel();
     this.renderChart();
-    this.renderOrderTicket();
-    this.renderBlotter();
+    this.renderSuggestionCard();
+    this.renderSignalLog();
   }
 
   renderHeaderMetrics() {
-    const acct = this._getAccountMetrics();
+    const s = this._getSuggestion();
     const set = (id, text, cls = null) => {
       const el = document.getElementById(id);
       if (!el) return;
@@ -827,17 +456,12 @@ export class XauusdTerminal {
     };
 
     set('xau-feed-label', this.feedLabel);
-    set('xau-balance', `$${acct.balance.toFixed(2)}`);
-    set('xau-equity', `$${acct.equity.toFixed(2)}`);
-    set('xau-free-margin', `$${acct.freeMargin.toFixed(2)}`);
+    set('xau-price-live', `$${s.entry.toFixed(2)}`);
     set(
-      'xau-unrealized-pnl',
-      `${acct.unrealizedPnl >= 0 ? '+' : ''}$${acct.unrealizedPnl.toFixed(2)}`,
-      acct.unrealizedPnl > 0 ? 'text-green' : acct.unrealizedPnl < 0 ? 'text-red' : ''
+      'xau-15m-trend',
+      s.t15,
+      s.t15 === 'BULLISH' ? 'text-green' : s.t15 === 'BEARISH' ? 'text-red' : 'text-gold'
     );
-    set('xau-bid-ask', `${this.quote.bid.toFixed(2)} / ${this.quote.ask.toFixed(2)}`);
-    set('xau-spread-pips', `${this.quote.spreadPips.toFixed(1)} pips`);
-    set('xau-price-live', `$${(this.quote.mid || 0).toFixed(2)}`);
     set('xau-atr-readout', this.analysis ? `$${this.analysis.atr.toFixed(2)} (${(this.analysis.atr / PIP_SIZE).toFixed(0)}p)` : '--');
     set('xau-rsi-readout', this.analysis ? this.analysis.rsi.toFixed(1) : '--');
     set('xau-rvol-readout', this.analysis ? `${this.analysis.rvol.toFixed(2)}x` : '--');
@@ -855,7 +479,7 @@ export class XauusdTerminal {
       badge.className = `xau-signal-pill ${action.toLowerCase()}`;
     }
     if (confEl) {
-      confEl.textContent = this.report.agentsAligned ? 'Agents Aligned' : 'Mixed Signals';
+      confEl.textContent = this.report.agentsAligned ? 'Aligned' : 'Mixed';
     }
     if (!listEl) return;
 
@@ -880,125 +504,98 @@ export class XauusdTerminal {
 
   renderChart() {
     if (!this.chart || !this.candles.length || !this.analysis) return;
-    const sym = this.mt5Broker.isEnabled() ? this.mt5Broker.config.symbol : 'XAUUSD';
+    const off = this.priceOffset;
+    const shiftedCandles = off === 0
+      ? this.candles
+      : this.candles.map((c) => ({ ...c, open: c.open + off, high: c.high + off, low: c.low + off, close: c.close + off }));
+    const shiftArr = (arr) => (off === 0 ? arr : (arr || []).map((v) => v + off));
+
     this.chart.setData({
-      symbol: `${sym} 5M`,
-      candles: this.candles,
+      symbol: 'XAUUSD 5M',
+      candles: shiftedCandles,
       indicators: {
-        ema9: this.analysis.series?.ema9 || [],
-        ema21: this.analysis.series?.ema21 || [],
-        ema50: this.analysis.series?.ema50 || [],
-        vwap: this.analysis.series?.vwap || [],
-        bb: this.analysis.series?.bollinger || []
+        ema9: shiftArr(this.analysis.series?.ema9 || []),
+        ema21: shiftArr(this.analysis.series?.ema21 || []),
+        ema50: shiftArr(this.analysis.series?.ema50 || []),
+        vwap: shiftArr(this.analysis.series?.vwap || []),
+        bb: (this.analysis.series?.bollinger || []).map((b) =>
+          off === 0 ? b : { upper: b.upper + off, middle: b.middle + off, lower: b.lower + off }
+        )
       },
       pricePrecision: 2
     });
 
-    const acct = this._getAccountMetrics();
-    const activePos = acct.positions[0] || null;
-    if (activePos) {
-      this.chart.setActivePosition({
-        side: activePos.side === 'SELL' ? 'SHORT' : 'LONG',
-        entryPrice: activePos.entryPrice,
-        tpPrice: activePos.tpPrice || activePos.entryPrice,
-        slPrice: activePos.slPrice || activePos.entryPrice,
-        pnlUsdt: activePos.profit,
-        sizeUsdt: activePos.lots * CONTRACT_SIZE * activePos.entryPrice
-      });
-      this.chart.setProposedSetup(null);
-    } else if (this.report && (this.report.action === 'LONG' || this.report.action === 'SHORT')) {
-      const side = this.report.action === 'SHORT' ? 'SELL' : 'BUY';
-      const geom = this._computeForexOrderGeometry(side);
-      this.chart.setActivePosition(null);
+    const s = this._getSuggestion();
+    this.chart.setActivePosition(null);
+    if (s.action === 'BUY' || s.action === 'SELL') {
       this.chart.setProposedSetup({
-        side: this.report.action,
-        entryPrice: geom.entryPrice,
-        tpPrice: geom.tpPrice,
-        slPrice: geom.slPrice,
-        label: `5M SWARM ${side} (${geom.lots.toFixed(2)} lots)`
+        side: s.action === 'SELL' ? 'SHORT' : 'LONG',
+        entryPrice: s.entry,
+        tpPrice: s.tp2,
+        slPrice: s.sl,
+        label: `SUGGESTED ${s.action} (${s.suggestedLots.toFixed(2)}L)`
       });
     } else {
-      this.chart.setActivePosition(null);
       this.chart.setProposedSetup(null);
     }
   }
 
-  renderOrderTicket() {
-    const previewSide = this.report?.action === 'SHORT' ? 'SELL' : 'BUY';
-    const g = this._computeForexOrderGeometry(previewSide);
+  renderSuggestionCard() {
+    const s = this._getSuggestion();
     const set = (id, text) => {
       const el = document.getElementById(id);
       if (el) el.textContent = text;
     };
-    set('xau-ticket-ounces', `${g.ounces.toFixed(0)} oz (${g.lots.toFixed(2)} lots)`);
-    set('xau-ticket-margin', `$${g.requiredMargin.toFixed(2)} (1:${g.leverage})`);
-    set('xau-ticket-pip-val', `$${g.pipValue.toFixed(2)} / pip`);
-    set('xau-ticket-sl-preview', `${g.slPips.toFixed(0)} pips (-$${g.riskUsd.toFixed(2)})`);
-    set('xau-ticket-tp-preview', `${g.tpPips.toFixed(0)} pips (+$${g.rewardUsd.toFixed(2)})`);
-    set('xau-ticket-rr', `1 : ${g.rr.toFixed(2)}`);
 
-    const buyBtn = document.getElementById('xau-btn-buy');
-    const sellBtn = document.getElementById('xau-btn-sell');
-    if (buyBtn) buyBtn.innerHTML = `BUY XAUUSD <span>${this.quote.ask.toFixed(2)} • ${g.lots.toFixed(2)}L</span>`;
-    if (sellBtn) sellBtn.innerHTML = `SELL XAUUSD <span>${this.quote.bid.toFixed(2)} • ${g.lots.toFixed(2)}L</span>`;
+    const banner = document.getElementById('xau-verdict-banner');
+    if (banner) {
+      banner.className = `xau-verdict-banner ${s.action.toLowerCase()}`;
+      const statusText = s.action === 'WAIT'
+        ? `WAIT — No High-Conviction 5M Setup (${s.confidence}%)`
+        : !s.trendAligned
+          ? `${s.action} (${s.confidence}%) • Caution: Against 15m ${s.t15} Trend`
+          : `SUGGESTED ${s.action} XAUUSD • ${s.confidence}% Conf (15m Aligned)`;
+      banner.textContent = statusText;
+    }
+
+    set('xau-sug-entry', `$${s.entry.toFixed(2)}`);
+    set('xau-sug-sl', `$${s.sl.toFixed(2)}`);
+    set('xau-sug-sl-pips', `-${s.slPips.toFixed(0)} pips (-$${s.riskBudget.toFixed(2)})`);
+    set('xau-sug-tp1', `$${s.tp1.toFixed(2)}`);
+    set('xau-sug-tp1-pips', `+${s.tp1Pips.toFixed(0)} pips (+$${s.rewardTp1Usd.toFixed(2)})`);
+    set('xau-sug-tp2', `$${s.tp2.toFixed(2)}`);
+    set('xau-sug-tp2-pips', `+${s.tp2Pips.toFixed(0)} pips (+$${s.rewardTp2Usd.toFixed(2)})`);
+    set('xau-sug-lots', `${s.suggestedLots.toFixed(2)} Lots (${(s.suggestedLots * CONTRACT_SIZE).toFixed(0)} oz)`);
+    set('xau-sug-pip-val', `$${s.pipValue.toFixed(2)} / pip`);
+    set('xau-sug-rr', `1 : ${s.rr.toFixed(2)}`);
   }
 
-  renderBlotter() {
-    const acct = this._getAccountMetrics();
-    const posCount = document.getElementById('xau-pos-count');
-    const histCount = document.getElementById('xau-hist-count');
-    if (posCount) posCount.textContent = String(acct.positions.length);
-    if (histCount) histCount.textContent = String(acct.history.length);
+  renderSignalLog() {
+    const body = document.getElementById('xau-signal-log-body');
+    const countEl = document.getElementById('xau-signal-count');
+    if (countEl) countEl.textContent = String(this.signalLog.length);
+    if (!body) return;
 
-    const posBody = document.getElementById('xau-positions-body');
-    if (posBody) {
-      if (!acct.positions.length) {
-        posBody.innerHTML = `<tr><td colspan="8" class="empty-cell">No open XAUUSD 5M positions.</td></tr>`;
-      } else {
-        posBody.innerHTML = acct.positions
-          .map((p) => {
-            const pips = ((p.side === 'BUY' ? (p.currentPrice - p.entryPrice) : (p.entryPrice - p.currentPrice)) / PIP_SIZE);
-            const pnlCls = p.profit >= 0 ? 'text-green' : 'text-red';
-            return `
-              <tr>
-                <td><strong>${p.symbol}</strong></td>
-                <td><span class="side-pill ${p.side === 'BUY' ? 'long' : 'short'}">${p.side}</span></td>
-                <td>${Number(p.lots).toFixed(2)} L</td>
-                <td>$${Number(p.entryPrice).toFixed(2)}</td>
-                <td>$${Number(p.currentPrice).toFixed(2)}</td>
-                <td>${p.slPrice ? '$' + Number(p.slPrice).toFixed(2) : '--'} / ${p.tpPrice ? '$' + Number(p.tpPrice).toFixed(2) : '--'}</td>
-                <td class="${pnlCls}">${p.profit >= 0 ? '+' : ''}$${Number(p.profit).toFixed(2)} (${pips >= 0 ? '+' : ''}${pips.toFixed(1)}p)</td>
-                <td><button class="xau-close-pos-btn btn-mini-close" data-pos-id="${p.id}">Close</button></td>
-              </tr>
-            `;
-          })
-          .join('');
-      }
+    if (!this.signalLog.length) {
+      body.innerHTML = `<tr><td colspan="7" class="empty-cell">Monitoring 5m Gold bars — confirmed BUY/SELL trade suggestions (&ge; 68% conf) appear here.</td></tr>`;
+      return;
     }
 
-    const histBody = document.getElementById('xau-history-body');
-    if (histBody) {
-      if (!acct.history.length) {
-        histBody.innerHTML = `<tr><td colspan="6" class="empty-cell">No closed XAUUSD deals yet.</td></tr>`;
-      } else {
-        histBody.innerHTML = acct.history
-          .slice(0, 40)
-          .map((h) => {
-            const pnlCls = h.pnl >= 0 ? 'text-green' : 'text-red';
-            const dt = new Date(h.closedAt).toISOString().slice(5, 16).replace('T', ' ');
-            return `
-              <tr>
-                <td>${dt}</td>
-                <td>${h.symbol}</td>
-                <td><span class="side-pill ${h.side === 'BUY' ? 'long' : 'short'}">${h.side}</span></td>
-                <td>${Number(h.lots).toFixed(2)} L</td>
-                <td>$${Number(h.exitPrice || 0).toFixed(2)}</td>
-                <td class="${pnlCls}">${h.pnl >= 0 ? '+' : ''}$${Number(h.pnl).toFixed(2)}</td>
-              </tr>
-            `;
-          })
-          .join('');
-      }
-    }
+    body.innerHTML = this.signalLog
+      .map((item) => {
+        const ts = new Date(item.time).toISOString().slice(11, 19);
+        return `
+          <tr>
+            <td>${ts} UTC</td>
+            <td><span class="side-pill ${item.action === 'BUY' ? 'long' : 'short'}">${item.action}</span></td>
+            <td>${item.confidence}%</td>
+            <td>$${item.entry.toFixed(2)}</td>
+            <td class="text-red">$${item.sl.toFixed(2)}</td>
+            <td class="text-green">$${item.tp1.toFixed(2)} / $${item.tp2.toFixed(2)}</td>
+            <td>${item.lots.toFixed(2)} L</td>
+          </tr>
+        `;
+      })
+      .join('');
   }
 }

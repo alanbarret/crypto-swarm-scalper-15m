@@ -3165,3 +3165,109 @@ input[type="range"]::-webkit-slider-thumb {
     margin-left: 0;
   }
 }
+
+
+/* XAUUSD 5M Signal-Only Suggestion Card */
+.xau-verdict-banner {
+  padding: 10px 12px;
+  border-radius: 8px;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  font-weight: 700;
+  text-align: center;
+  border: 1px solid transparent;
+}
+
+.xau-verdict-banner.buy {
+  background: rgba(16, 185, 129, 0.16);
+  border-color: rgba(16, 185, 129, 0.55);
+  color: #34d399;
+}
+
+.xau-verdict-banner.sell {
+  background: rgba(244, 63, 94, 0.16);
+  border-color: rgba(244, 63, 94, 0.55);
+  color: #fb7185;
+}
+
+.xau-verdict-banner.wait {
+  background: rgba(245, 158, 11, 0.12);
+  border-color: rgba(245, 158, 11, 0.4);
+  color: #fbbf24;
+}
+
+.xau-levels-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.xau-level-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  border-left: 3px solid #94a3b8;
+  border-radius: 7px;
+}
+
+.xau-level-row.sl {
+  border-left-color: #f43f5e;
+}
+
+.xau-level-row.tp {
+  border-left-color: #10b981;
+}
+
+.xau-level-row > div {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.xau-level-label {
+  font-size: 10px;
+  text-transform: uppercase;
+  color: var(--text-muted);
+  font-weight: 600;
+}
+
+.xau-level-val {
+  font-family: var(--font-mono);
+  font-size: 14px;
+  color: var(--text-primary);
+}
+
+.xau-level-row small {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--text-secondary);
+}
+
+.xau-copy-btn {
+  appearance: none;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid var(--border-strong);
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 4px 9px;
+  border-radius: 5px;
+  cursor: pointer;
+}
+
+.xau-copy-btn:hover {
+  color: var(--text-primary);
+  border-color: #fbbf24;
+}
+
+.xau-copy-all-btn {
+  width: 100%;
+  justify-content: center;
+  padding: 9px 10px;
+  font-weight: 700;
+}

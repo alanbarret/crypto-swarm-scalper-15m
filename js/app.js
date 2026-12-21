@@ -11,7 +11,7 @@ import { SwarmEngine, PaperExecutionEngine } from './swarm-engine.js?v=29';
 import { CandlestickChart } from './chart-renderer.js?v=12';
 import { AlpacaPaperBroker } from './alpaca-broker.js?v=2';
 import { BybitTestBroker } from './bybit-broker.js?v=3';
-import { XauusdTerminal } from './xauusd-terminal.js?v=1';
+import { XauusdTerminal } from './xauusd-terminal.js?v=2';
 
 const BROKER_TYPE_KEY = 'SWARM_ACTIVE_BROKER_V1';
 

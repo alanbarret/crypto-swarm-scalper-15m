@@ -11,7 +11,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="./css/styles.css?v=29" />
+  <link rel="stylesheet" href="./css/styles.css?v=30" />
 </head>
 <body>
   <div id="app" class="terminal-app">
@@ -657,28 +657,20 @@
     </div>
 
     <!-- ====================================================================
-         3B. XAUUSD 5M FOREX SCALPING SECTION (MT5 DEMO / METAAPI CLOUD)
+         3B. XAUUSD 5M SIGNAL & TRADE SUGGESTION SECTION (NO SIM / NO BROKER)
          ==================================================================== -->
-    <section id="xauusd-workspace" class="xauusd-workspace hidden" aria-label="XAUUSD 5M Forex Scalping Terminal">
-      <!-- Dedicated Gold / MT5 Top Sub-Bar -->
+    <section id="xauusd-workspace" class="xauusd-workspace hidden" aria-label="XAUUSD 5M Gold Trade Suggestions">
+      <!-- Dedicated Gold Top Sub-Bar -->
       <div class="xau-topbar">
         <div class="xau-topbar-left">
-          <span class="xau-pair-badge">🥇 XAUUSD <small>5M</small></span>
+          <span class="xau-pair-badge">🥇 XAUUSD <small>5M SIGNALS</small></span>
           <span id="xau-price-live" class="xau-live-price">$0.00</span>
-          <span class="xau-meta-chip">Bid/Ask: <strong id="xau-bid-ask">-- / --</strong></span>
-          <span class="xau-meta-chip">Spread: <strong id="xau-spread-pips">--</strong></span>
+          <span class="xau-meta-chip">15m Trend: <strong id="xau-15m-trend">--</strong></span>
           <span class="xau-meta-chip">5m Close: <strong id="xau-countdown" class="text-gold">00:00</strong></span>
           <span id="xau-feed-label" class="xau-feed-chip">CONNECTING 5M GOLD...</span>
         </div>
         <div class="xau-topbar-right">
-          <div class="xau-stat-pill"><span>Balance</span><strong id="xau-balance">$10,000.00</strong></div>
-          <div class="xau-stat-pill"><span>Equity</span><strong id="xau-equity">$10,000.00</strong></div>
-          <div class="xau-stat-pill"><span>Free Margin</span><strong id="xau-free-margin">$10,000.00</strong></div>
-          <div class="xau-stat-pill"><span>Open PnL</span><strong id="xau-unrealized-pnl">$0.00</strong></div>
-          <button id="xau-btn-scan" type="button" class="cmd-btn primary">⚡ Scan 5M</button>
-          <button id="xau-btn-mt5-config" type="button" class="cmd-btn xau-mt5-btn">
-            🔌 <span id="xau-mt5-status-label">Connect MT5 Demo</span>
-          </button>
+          <button id="xau-btn-scan" type="button" class="cmd-btn primary">⚡ Refresh 5M Signal</button>
         </div>
       </div>
 
@@ -699,12 +691,12 @@
           <div id="xau-agents-list" class="xau-agents-list"></div>
         </aside>
 
-        <!-- CENTER: 5M Candlestick Chart + Open Positions / History Blotter -->
+        <!-- CENTER: 5M Candlestick Chart + Recent 5M Signal Suggestions Log -->
         <div class="xau-center-col">
           <div class="xau-panel xau-chart-panel">
             <div class="panel-header">
-              <span class="panel-title">XAUUSD • 5-Minute Candlestick Chart (EMA 9/21/50 + VWAP + ATR TP/SL)</span>
-              <span class="panel-badge">1 LOT = 100 OZ</span>
+              <span class="panel-title">XAUUSD • 5-Minute Live Chart (EMA 9/21/50 + VWAP + Suggested SL/TP)</span>
+              <span class="panel-badge">SIGNAL ONLY</span>
             </div>
             <div class="xau-chart-canvas-wrap">
               <canvas id="xau-candlestick-canvas"></canvas>
@@ -713,85 +705,95 @@
 
           <div class="xau-panel xau-blotter-panel">
             <div class="panel-header">
-              <div class="xau-blotter-tabs">
-                <button type="button" class="xau-blotter-tab active" data-tab="positions">
-                  Open Positions (<span id="xau-pos-count">0</span>)
-                </button>
-                <button type="button" class="xau-blotter-tab" data-tab="history">
-                  Closed Deals (<span id="xau-hist-count">0</span>)
-                </button>
-              </div>
-              <div class="xau-blotter-actions">
-                <button id="xau-btn-reset-sim" type="button" class="cmd-btn" title="Reset Local Forex Sim to $10,000">↺ Reset Sim</button>
-                <button id="xau-btn-close-all" type="button" class="cmd-btn danger">Close All</button>
-              </div>
+              <span class="panel-title">Recent 5M Trade Suggestions (<span id="xau-signal-count">0</span>)</span>
+              <span class="panel-badge">AUTO-LOGGED &ge; 68%</span>
             </div>
-            <div id="xau-positions-wrap" class="xau-table-wrap">
+            <div class="xau-table-wrap">
               <table class="xau-table">
                 <thead>
                   <tr>
-                    <th>Symbol</th>
-                    <th>Side</th>
-                    <th>Lot Size</th>
+                    <th>Time</th>
+                    <th>Signal</th>
+                    <th>Conf</th>
                     <th>Entry</th>
-                    <th>Live</th>
-                    <th>SL / TP</th>
-                    <th>PnL ($ / Pips)</th>
-                    <th>Action</th>
+                    <th>Stop-Loss</th>
+                    <th>TP1 / TP2</th>
+                    <th>Lot Size</th>
                   </tr>
                 </thead>
-                <tbody id="xau-positions-body">
-                  <tr><td colspan="8" class="empty-cell">No open XAUUSD 5M positions.</td></tr>
-                </tbody>
-              </table>
-            </div>
-            <div id="xau-history-wrap" class="xau-table-wrap hidden">
-              <table class="xau-table">
-                <thead>
-                  <tr>
-                    <th>Closed (UTC)</th>
-                    <th>Symbol</th>
-                    <th>Side</th>
-                    <th>Lots</th>
-                    <th>Exit Price</th>
-                    <th>Net PnL</th>
-                  </tr>
-                </thead>
-                <tbody id="xau-history-body">
-                  <tr><td colspan="6" class="empty-cell">No closed XAUUSD deals yet.</td></tr>
+                <tbody id="xau-signal-log-body">
+                  <tr><td colspan="7" class="empty-cell">Monitoring 5m Gold bars — confirmed BUY/SELL trade suggestions (&ge; 68% conf) appear here.</td></tr>
                 </tbody>
               </table>
             </div>
           </div>
         </div>
 
-        <!-- RIGHT: Forex Lot-Size Execution Ticket -->
+        <!-- RIGHT: Copy-Ready SL/TP Suggestion Card + Forex Lot Calculator -->
         <aside class="xau-panel xau-ticket-panel">
           <div class="panel-header">
-            <span class="panel-title">Forex Lot Execution Ticket</span>
-            <span class="panel-badge">MT5 / SIM</span>
+            <span class="panel-title">Suggested MT5 Trade Setup</span>
+            <span class="panel-badge">SL / TP + LOTS</span>
           </div>
 
           <div class="xau-ticket-body">
-            <div class="xau-field">
-              <label for="xau-input-lots">Volume (Forex Lots • 0.01 = Micro / 0.10 = Mini / 1.00 = Std)</label>
-              <input id="xau-input-lots" type="number" min="0.01" max="50" step="0.01" value="0.10" class="modal-input" />
-              <div class="xau-lot-presets">
-                <button type="button" class="xau-lot-preset" data-lots="0.01">0.01</button>
-                <button type="button" class="xau-lot-preset" data-lots="0.05">0.05</button>
-                <button type="button" class="xau-lot-preset active" data-lots="0.10">0.10</button>
-                <button type="button" class="xau-lot-preset" data-lots="0.25">0.25</button>
-                <button type="button" class="xau-lot-preset" data-lots="0.50">0.50</button>
-                <button type="button" class="xau-lot-preset" data-lots="1.00">1.00</button>
+            <div id="xau-verdict-banner" class="xau-verdict-banner wait">
+              Scanning 5m Gold Swarm...
+            </div>
+
+            <div class="xau-levels-card">
+              <div class="xau-level-row">
+                <div>
+                  <span class="xau-level-label">Entry Price</span>
+                  <strong id="xau-sug-entry" class="xau-level-val">--</strong>
+                </div>
+                <button type="button" class="xau-copy-btn" data-copy-target="xau-sug-entry" data-copy-label="Entry">Copy</button>
+              </div>
+              <div class="xau-level-row sl">
+                <div>
+                  <span class="xau-level-label">Stop-Loss (SL)</span>
+                  <strong id="xau-sug-sl" class="xau-level-val text-red">--</strong>
+                  <small id="xau-sug-sl-pips">--</small>
+                </div>
+                <button type="button" class="xau-copy-btn" data-copy-target="xau-sug-sl" data-copy-label="SL">Copy</button>
+              </div>
+              <div class="xau-level-row tp">
+                <div>
+                  <span class="xau-level-label">Take-Profit 1 (Conservative)</span>
+                  <strong id="xau-sug-tp1" class="xau-level-val text-green">--</strong>
+                  <small id="xau-sug-tp1-pips">--</small>
+                </div>
+                <button type="button" class="xau-copy-btn" data-copy-target="xau-sug-tp1" data-copy-label="TP1">Copy</button>
+              </div>
+              <div class="xau-level-row tp">
+                <div>
+                  <span class="xau-level-label">Take-Profit 2 (Full Target)</span>
+                  <strong id="xau-sug-tp2" class="xau-level-val text-green">--</strong>
+                  <small id="xau-sug-tp2-pips">--</small>
+                </div>
+                <button type="button" class="xau-copy-btn" data-copy-target="xau-sug-tp2" data-copy-label="TP2">Copy</button>
               </div>
             </div>
 
-            <div class="xau-field xau-risk-row">
+            <button id="xau-btn-copy-setup" type="button" class="cmd-btn primary xau-copy-all-btn">
+              📋 Copy Full Entry / SL / TP Setup
+            </button>
+
+            <div class="xau-preview-box">
+              <div class="xau-preview-row"><span>Suggested Lot Size</span><strong id="xau-sug-lots" class="text-gold">--</strong></div>
+              <div class="xau-preview-row"><span>Pip Value ($0.10 move)</span><strong id="xau-sug-pip-val">--</strong></div>
+              <div class="xau-preview-row"><span>Reward : Risk (TP2)</span><strong id="xau-sug-rr">--</strong></div>
+            </div>
+
+            <div class="xau-field xau-two-col">
               <div>
-                <label for="xau-input-risk-pct">Auto-Lot Risk %</label>
-                <input id="xau-input-risk-pct" type="number" min="0.1" max="10" step="0.25" value="1.0" class="modal-input" />
+                <label for="xau-calc-balance">Your MT5 Balance ($)</label>
+                <input id="xau-calc-balance" type="number" min="10" max="10000000" step="50" value="1000" class="modal-input" />
               </div>
-              <button id="xau-btn-auto-lot" type="button" class="cmd-btn xau-auto-lot-btn">⚖ Calc Lot</button>
+              <div>
+                <label for="xau-calc-risk">Risk Per Trade (%)</label>
+                <input id="xau-calc-risk" type="number" min="0.1" max="20" step="0.25" value="1.0" class="modal-input" />
+              </div>
             </div>
 
             <div class="xau-field xau-two-col">
@@ -800,88 +802,19 @@
                 <input id="xau-input-sl-atr" type="number" min="0.5" max="6" step="0.1" value="1.5" class="modal-input" />
               </div>
               <div>
-                <label for="xau-input-tp-atr">TP (ATR×)</label>
+                <label for="xau-input-tp-atr">TP2 (ATR×)</label>
                 <input id="xau-input-tp-atr" type="number" min="0.8" max="10" step="0.1" value="2.5" class="modal-input" />
               </div>
             </div>
 
             <div class="xau-field">
-              <label for="xau-select-leverage">Forex Leverage (Local Sim; MT5 uses Broker Leverage)</label>
-              <select id="xau-select-leverage" class="modal-input">
-                <option value="50">1 : 50</option>
-                <option value="100" selected>1 : 100 (Standard)</option>
-                <option value="200">1 : 200</option>
-                <option value="500">1 : 500</option>
-              </select>
-            </div>
-
-            <div class="xau-preview-box">
-              <div class="xau-preview-row"><span>Contract Exposure</span><strong id="xau-ticket-ounces">10 oz (0.10 lots)</strong></div>
-              <div class="xau-preview-row"><span>Required Margin</span><strong id="xau-ticket-margin">--</strong></div>
-              <div class="xau-preview-row"><span>Pip Value ($0.10 move)</span><strong id="xau-ticket-pip-val">$1.00 / pip</strong></div>
-              <div class="xau-preview-row"><span>Stop-Loss Risk</span><strong id="xau-ticket-sl-preview" class="text-red">--</strong></div>
-              <div class="xau-preview-row"><span>Take-Profit Target</span><strong id="xau-ticket-tp-preview" class="text-green">--</strong></div>
-              <div class="xau-preview-row"><span>Reward : Risk</span><strong id="xau-ticket-rr" class="text-gold">1 : 1.67</strong></div>
-            </div>
-
-            <div class="xau-exec-buttons">
-              <button id="xau-btn-buy" type="button" class="xau-exec-btn buy">BUY XAUUSD</button>
-              <button id="xau-btn-sell" type="button" class="xau-exec-btn sell">SELL XAUUSD</button>
+              <label for="xau-input-offset">MT5 Broker Price Offset ($) <small>(Optional: match your MT5 Gold quote)</small></label>
+              <input id="xau-input-offset" type="number" min="-250" max="250" step="0.10" value="0" class="modal-input" />
             </div>
           </div>
         </aside>
       </div>
     </section>
-
-    <!-- ====================================================================
-         3C. MT5 DEMO (METAAPI CLOUD) CONFIGURATION MODAL
-         ==================================================================== -->
-    <div id="mt5-modal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="mt5-modal-title">
-      <div class="modal-card">
-        <div class="modal-header">
-          <h2 id="mt5-modal-title">🥇 Connect MT5 Demo (MetaApi Cloud)</h2>
-          <button id="btn-close-mt5-modal" type="button" class="modal-close-btn" aria-label="Close">✕</button>
-        </div>
-        <div class="modal-body">
-          <p class="modal-desc">
-            Connect any MT5 Demo broker (Exness, IC Markets, XM, Vantage, MetaQuotes) via
-            <a href="https://app.metaapi.cloud" target="_blank" rel="noopener">MetaApi Cloud</a>.
-            Credentials are stored only in your browser's local storage.
-          </p>
-          <div class="form-group">
-            <label for="input-mt5-token">MetaApi Auth Token</label>
-            <input id="input-mt5-token" type="password" class="modal-input" placeholder="eyJhbGciOi..." autocomplete="off" />
-          </div>
-          <div class="form-group">
-            <label for="input-mt5-account-id">MT5 Account ID (from MetaApi Dashboard)</label>
-            <input id="input-mt5-account-id" type="text" class="modal-input" placeholder="e.g. 58e9b4a2-1234-4abc-9def-..." autocomplete="off" />
-          </div>
-          <div class="xau-two-col">
-            <div class="form-group">
-              <label for="select-mt5-region">MetaApi Server Region</label>
-              <select id="select-mt5-region" class="modal-input">
-                <option value="new-york">new-york (Default)</option>
-                <option value="london">london</option>
-                <option value="singapore">singapore</option>
-                <option value="vint-hill">vint-hill</option>
-              </select>
-            </div>
-            <div class="form-group">
-              <label for="input-mt5-symbol">Broker Gold Symbol</label>
-              <input id="input-mt5-symbol" type="text" class="modal-input" value="XAUUSD" placeholder="XAUUSD / XAUUSDm / GOLD" />
-            </div>
-          </div>
-          <div id="mt5-modal-status" class="modal-status-box">
-            Currently using Local XAUUSD Forex Simulator ($10,000 Demo).
-          </div>
-        </div>
-        <div class="modal-footer">
-          <button id="btn-disable-mt5" type="button" class="cmd-btn">Use Local Sim</button>
-          <button id="btn-test-mt5" type="button" class="cmd-btn">Test Connection</button>
-          <button id="btn-save-mt5" type="button" class="cmd-btn primary">Connect MT5 Demo</button>
-        </div>
-      </div>
-    </div>
 
     <!-- ====================================================================
          4. MOBILE QUICK TRADE DOCK & BOTTOM NAVIGATION BAR (Mobile/Tablet UX)
@@ -929,6 +862,6 @@
     <div id="toast-container" class="toast-container" aria-live="polite"></div>
   </div>
 
-  <script type="module" src="./js/app.js?v=30"></script>
+  <script type="module" src="./js/app.js?v=31"></script>
 </body>
 </html>

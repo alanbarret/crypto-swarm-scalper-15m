@@ -11,7 +11,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="./css/styles.css?v=31" />
+  <link rel="stylesheet" href="./css/styles.css?v=32" />
 </head>
 <body>
   <div id="app" class="terminal-app">
@@ -674,6 +674,32 @@
         </div>
       </div>
 
+      <!-- MT5 Live Account Telemetry Strip (Synced from OCI STARTRADER MT5) -->
+      <div class="xau-account-strip" aria-label="MT5 Demo Account Summary">
+        <div class="xau-acct-card">
+          <span class="xau-acct-label">MT5 Balance</span>
+          <strong id="xau-mt5-balance" class="xau-acct-val">--</strong>
+        </div>
+        <div class="xau-acct-card">
+          <span class="xau-acct-label">MT5 Equity</span>
+          <strong id="xau-mt5-equity" class="xau-acct-val">--</strong>
+        </div>
+        <div class="xau-acct-card">
+          <span class="xau-acct-label">Floating P&amp;L</span>
+          <strong id="xau-mt5-floating" class="xau-acct-val">$0.00</strong>
+        </div>
+        <div class="xau-acct-card">
+          <span class="xau-acct-label">Closed Net P&amp;L</span>
+          <strong id="xau-mt5-closed-pnl" class="xau-acct-val">$0.00</strong>
+          <small id="xau-mt5-winrate" class="xau-acct-sub">0W / 0L (0%)</small>
+        </div>
+        <div class="xau-acct-card xau-acct-status-card">
+          <span class="xau-acct-label">STARTRADER MT5</span>
+          <strong id="xau-mt5-sync" class="xau-acct-val text-gold">Waiting sync...</strong>
+          <small id="xau-mt5-acct-meta" class="xau-acct-sub">Demo • 1:500</small>
+        </div>
+      </div>
+
       <!-- 3-Column XAUUSD 5M Workspace -->
       <div class="xau-grid">
         <!-- LEFT: 5M Gold Telemetry + MT5 EA 5-Gate Checklist -->
@@ -691,7 +717,7 @@
           <div id="xau-agents-list" class="xau-agents-list"></div>
         </aside>
 
-        <!-- CENTER: 5M Candlestick Chart + Recent 5M Signal Suggestions Log -->
+        <!-- CENTER: 5M Candlestick Chart + MT5 Positions / Trade History / Signals Blotter -->
         <div class="xau-center-col">
           <div class="xau-panel xau-chart-panel">
             <div class="panel-header">
@@ -704,11 +730,63 @@
           </div>
 
           <div class="xau-panel xau-blotter-panel">
-            <div class="panel-header">
-              <span class="panel-title">Recent 5M EA Signals (<span id="xau-signal-count">0</span>)</span>
-              <span class="panel-badge">5/5 GATES</span>
+            <div class="panel-header xau-blotter-header">
+              <div class="xau-blotter-tabs" role="tablist">
+                <button type="button" class="xau-blotter-tab active" data-xau-tab="positions">
+                  Open Trades (<span id="xau-open-count">0</span>)
+                </button>
+                <button type="button" class="xau-blotter-tab" data-xau-tab="history">
+                  Trade History (<span id="xau-history-count">0</span>)
+                </button>
+                <button type="button" class="xau-blotter-tab" data-xau-tab="signals">
+                  5M EA Signals (<span id="xau-signal-count">0</span>)
+                </button>
+              </div>
+              <span id="xau-blotter-badge" class="panel-badge">MT5 LIVE</span>
             </div>
-            <div class="xau-table-wrap">
+
+            <!-- Tab 1: Live Open MT5 Positions -->
+            <div id="xau-tab-positions" class="xau-table-wrap">
+              <table class="xau-table">
+                <thead>
+                  <tr>
+                    <th>Opened</th>
+                    <th>Symbol</th>
+                    <th>Side</th>
+                    <th>Lots</th>
+                    <th>Entry / Now</th>
+                    <th>SL / TP</th>
+                    <th>Live P&amp;L</th>
+                  </tr>
+                </thead>
+                <tbody id="xau-open-positions-body">
+                  <tr><td colspan="7" class="empty-cell">No open MT5 positions right now.</td></tr>
+                </tbody>
+              </table>
+            </div>
+
+            <!-- Tab 2: Closed MT5 Trade History -->
+            <div id="xau-tab-history" class="xau-table-wrap hidden">
+              <table class="xau-table">
+                <thead>
+                  <tr>
+                    <th>Closed</th>
+                    <th>Symbol</th>
+                    <th>Side</th>
+                    <th>Lots</th>
+                    <th>Entry &rarr; Close</th>
+                    <th>Net P&amp;L</th>
+                    <th>Tag</th>
+                  </tr>
+                </thead>
+                <tbody id="xau-trade-history-body">
+                  <tr><td colspan="7" class="empty-cell">No closed MT5 trades recorded yet.</td></tr>
+                </tbody>
+              </table>
+            </div>
+
+            <!-- Tab 3: Confirmed 5M EA Signals -->
+            <div id="xau-tab-signals" class="xau-table-wrap hidden">
               <table class="xau-table">
                 <thead>
                   <tr>
@@ -864,6 +942,6 @@
     <div id="toast-container" class="toast-container" aria-live="polite"></div>
   </div>
 
-  <script type="module" src="./js/app.js?v=37"></script>
+  <script type="module" src="./js/app.js?v=38"></script>
 </body>
 </html>

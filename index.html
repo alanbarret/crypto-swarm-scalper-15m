@@ -665,7 +665,7 @@
         <div class="xau-topbar-left">
           <span class="xau-pair-badge">🥇 XAUUSD <small>5M SIGNALS</small></span>
           <span id="xau-price-live" class="xau-live-price">$0.00</span>
-          <span class="xau-meta-chip">15m Trend: <strong id="xau-15m-trend">--</strong></span>
+          <span class="xau-meta-chip">1H Trend: <strong id="xau-15m-trend">--</strong></span>
           <span class="xau-meta-chip">5m Close: <strong id="xau-countdown" class="text-gold">00:00</strong></span>
           <span id="xau-feed-label" class="xau-feed-chip">CONNECTING 5M GOLD...</span>
         </div>
@@ -676,17 +676,17 @@
 
       <!-- 3-Column XAUUSD 5M Workspace -->
       <div class="xau-grid">
-        <!-- LEFT: 5M Gold Telemetry + 5-Agent Swarm -->
+        <!-- LEFT: 5M Gold Telemetry + MT5 EA 5-Gate Checklist -->
         <aside class="xau-panel xau-left-panel">
           <div class="panel-header">
-            <span class="panel-title">5m Gold Swarm Consensus</span>
-            <span id="xau-swarm-signal-badge" class="xau-signal-pill wait">WAIT • 0%</span>
+            <span class="panel-title">MT5 EA 5-Gate Checklist</span>
+            <span id="xau-swarm-signal-badge" class="xau-signal-pill wait">WAIT • 0/5</span>
           </div>
           <div class="xau-telemetry-row">
             <div class="xau-mini-stat"><span>5m ATR(14)</span><strong id="xau-atr-readout">--</strong></div>
             <div class="xau-mini-stat"><span>5m RSI(14)</span><strong id="xau-rsi-readout">--</strong></div>
-            <div class="xau-mini-stat"><span>5m RVOL</span><strong id="xau-rvol-readout">--</strong></div>
-            <div class="xau-mini-stat"><span>Alignment</span><strong id="xau-swarm-confidence">--</strong></div>
+            <div class="xau-mini-stat"><span>1H ADX(14)</span><strong id="xau-rvol-readout">--</strong></div>
+            <div class="xau-mini-stat"><span>Session</span><strong id="xau-swarm-confidence">--</strong></div>
           </div>
           <div id="xau-agents-list" class="xau-agents-list"></div>
         </aside>
@@ -696,7 +696,7 @@
           <div class="xau-panel xau-chart-panel">
             <div class="panel-header">
               <span class="panel-title">XAUUSD • 5-Minute Live Chart (EMA 9/21/50 + VWAP + Suggested SL/TP)</span>
-              <span class="panel-badge">SIGNAL ONLY</span>
+              <span class="panel-badge">MT5 EA 1:1</span>
             </div>
             <div class="xau-chart-canvas-wrap">
               <canvas id="xau-candlestick-canvas"></canvas>
@@ -705,8 +705,8 @@
 
           <div class="xau-panel xau-blotter-panel">
             <div class="panel-header">
-              <span class="panel-title">Recent 5M Trade Suggestions (<span id="xau-signal-count">0</span>)</span>
-              <span class="panel-badge">AUTO-LOGGED &ge; 68%</span>
+              <span class="panel-title">Recent 5M EA Signals (<span id="xau-signal-count">0</span>)</span>
+              <span class="panel-badge">5/5 GATES</span>
             </div>
             <div class="xau-table-wrap">
               <table class="xau-table">
@@ -714,7 +714,7 @@
                   <tr>
                     <th>Time</th>
                     <th>Signal</th>
-                    <th>Conf</th>
+                    <th>Gates</th>
                     <th>Entry</th>
                     <th>Stop-Loss</th>
                     <th>TP1 / TP2</th>
@@ -722,7 +722,7 @@
                   </tr>
                 </thead>
                 <tbody id="xau-signal-log-body">
-                  <tr><td colspan="7" class="empty-cell">Monitoring 5m Gold bars — confirmed BUY/SELL trade suggestions (&ge; 68% conf) appear here.</td></tr>
+                  <tr><td colspan="7" class="empty-cell">Monitoring 5m Gold bars (MT5 EA 1:1) — confirmed 5/5 gate BUY/SELL signals appear here.</td></tr>
                 </tbody>
               </table>
             </div>
@@ -864,6 +864,6 @@
     <div id="toast-container" class="toast-container" aria-live="polite"></div>
   </div>
 
-  <script type="module" src="./js/app.js?v=36"></script>
+  <script type="module" src="./js/app.js?v=37"></script>
 </body>
 </html>

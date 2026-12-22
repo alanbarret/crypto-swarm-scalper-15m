@@ -1,13 +1,12 @@
 /**
  * @fileoverview XAUUSD 5M Real Spot Gold Signal & Trade Suggestion Terminal
+ * - 1:1 Strategy Parity with MT5 EA (mql5/SwarmScalp_XAUUSD_5M.mq5)
  * - Live Real Spot Forex XAU/USD price via Gold-API (https://api.gold-api.com/price/XAU, CORS *, zero key)
- * - Optional Free Twelve Data API key for 100% native Forex XAU/USD 5m & 15m candlesticks
- * - Auto-calibrated 5m candles to real Spot XAU/USD when no Twelve Data key is set (zero $15 PAXG gap)
- * - 5-Agent SwarmEngine evaluation + 15m Trend Filter + Copy-ready Entry/SL/TP1/TP2 + Forex Lot Calculator
+ * - Optional Free Twelve Data API key for 100% native Forex XAU/USD 5m & 1h candlesticks
+ * - 1H EMA21/50 + 1H ADX(14) >= 22 + 5m Confirmed-Close EMA9/21/50 + MACD + RSI(28-72) + London/NY 07-20 UTC
  */
 
 import { INDICATORS } from './market-feed.js?v=24';
-import { SwarmEngine } from './swarm-engine.js?v=29';
 import { CandlestickChart } from './chart-renderer.js?v=12';
 
 const XAU_PREFS_KEY = 'SWARM_XAUUSD_SIGNAL_PREFS_V3';
@@ -15,27 +14,70 @@ const CONTRACT_SIZE = 100; // 1.00 Standard Lot = 100 troy oz
 const PIP_SIZE = 0.10;     // 1 pip on XAUUSD = $0.10 move
 const FIVE_MIN_MS = 5 * 60 * 1000;
 
+// Exact 1:1 thresholds from mql5/SwarmScalp_XAUUSD_5M.mq5
+const EA_MIN_1H_ADX = 22.0;
+const EA_MIN_5M_ATR = 1.50;
+const EA_RSI_SHORT_MIN = 28.0;
+const EA_RSI_LONG_MAX = 72.0;
+const EA_MAX_EMA21_ATR = 2.2;
+const EA_SESSION_START_UTC = 7;
+const EA_SESSION_END_UTC = 20;
+
 function r2(val) {
   const n = Number(val);
   return Number.isFinite(n) ? Number(n.toFixed(2)) : 0;
 }
 
+/**
+ * Wilder's ADX(14) on OHLC candles — matches MT5 iADX(period=14).
+ */
+function calcAdx14(candles) {
+  const p = 14;
+  if (!Array.isArray(candles) || candles.length < p * 2 + 2) return 0;
+  const tr = [];
+  const plusDm = [];
+  const minusDm = [];
+  for (let i = 1; i < candles.length; i++) {
+    const h = candles[i].high;
+    const l = candles[i].low;
+    const pc = candles[i - 1].close;
+    const up = h - candles[i - 1].high;
+    const dn = candles[i - 1].low - l;
+    tr.push(Math.max(h - l, Math.abs(h - pc), Math.abs(l - pc)));
+    plusDm.push(up > dn && up > 0 ? up : 0);
+    minusDm.push(dn > up && dn > 0 ? dn : 0);
+  }
+  let sTr = tr.slice(0, p).reduce((a, b) => a + b, 0);
+  let sPlus = plusDm.slice(0, p).reduce((a, b) => a + b, 0);
+  let sMinus = minusDm.slice(0, p).reduce((a, b) => a + b, 0);
+  const dxList = [];
+  for (let i = p; i < tr.length; i++) {
+    sTr = sTr - sTr / p + tr[i];
+    sPlus = sPlus - sPlus / p + plusDm[i];
+    sMinus = sMinus - sMinus / p + minusDm[i];
+    const pdi = sTr > 0 ? (100 * sPlus) / sTr : 0;
+    const mdi = sTr > 0 ? (100 * sMinus) / sTr : 0;
+    const sum = pdi + mdi;
+    dxList.push(sum > 0 ? (100 * Math.abs(pdi - mdi)) / sum : 0);
+  }
+  if (dxList.length < p) return 0;
+  let adx = dxList.slice(0, p).reduce((a, b) => a + b, 0) / p;
+  for (let i = p; i < dxList.length; i++) {
+    adx = (adx * (p - 1) + dxList[i]) / p;
+  }
+  return Number.isFinite(adx) ? adx : 0;
+}
+
 export class XauusdTerminal {
   constructor({ showToast }) {
     this.showToast = showToast || (() => {});
-    this.swarmEngine = new SwarmEngine({
-      leverage: 100,
-      slAtrMult: 1.5,
-      tpAtrMult: 2.5,
-      consensusThreshold: 68
-    });
 
     this.chart = null;
     this.rawCandles = [];
     this.candles = [];
-    this.trend15m = { trend: 'NEUTRAL', ema21: 0, ema50: 0 };
+    this.trend1h = { trend: 'NEUTRAL', ema21: 0, ema50: 0, adx: 0, close: 0 };
     this.analysis = null;
-    this.report = null;
+    this.eaEval = null;
     this.feedLabel = 'CONNECTING REAL XAU/USD...';
     this.spotXauPrice = 0; // Live real Spot Forex XAU/USD from Gold-API
     this.autoBasis = 0;    // Live delta between real XAU/USD spot and proxy candles
@@ -173,12 +215,10 @@ export class XauusdTerminal {
 
     bindNum('xau-input-sl-atr', 0.5, 6, (v) => {
       this.slAtrMult = v;
-      this.swarmEngine.updateConfig({ slAtrMult: v });
       this._evaluateSwarm();
     });
     bindNum('xau-input-tp-atr', 0.8, 10, (v) => {
       this.tpAtrMult = v;
-      this.swarmEngine.updateConfig({ tpAtrMult: v });
       this._evaluateSwarm();
     });
 
@@ -191,7 +231,7 @@ export class XauusdTerminal {
         await this.refreshData();
         this.showToast(
           this.usingNativeForexCandles
-            ? 'Connected to Native Forex XAU/USD 5m Candles (Twelve Data)'
+            ? 'Connected to Native Forex XAU/USD 5m + 1H Candles (Twelve Data)'
             : 'Switched to Real Spot XAU/USD (Gold-API Auto-Calibrated)',
           'success'
         );
@@ -203,7 +243,7 @@ export class XauusdTerminal {
       btnScan.addEventListener('click', async () => {
         await this.refreshData();
         const sig = this._getSuggestion();
-        this.showToast(`XAUUSD 5M Scanned • ${sig.action} (${sig.confidence}%) @ $${sig.entry.toFixed(2)}`, 'info');
+        this.showToast(`XAUUSD 5M EA Scan • ${sig.action} (${sig.gatesPassed}/5 gates) @ $${sig.entry.toFixed(2)}`, 'info');
       });
     }
 
@@ -222,7 +262,7 @@ export class XauusdTerminal {
       btnCopyAll.addEventListener('click', () => {
         const s = this._getSuggestion();
         const summary = [
-          `XAUUSD 5M | ${s.action} (${s.confidence}%)`,
+          `XAUUSD 5M (MT5 EA 1:1) | ${s.action} (${s.gatesPassed}/5 gates)`,
           `Entry: ${s.entry.toFixed(2)}`,
           `SL: ${s.sl.toFixed(2)} (${s.slPips.toFixed(0)} pips)`,
           `TP1: ${s.tp1.toFixed(2)} (${s.tp1Pips.toFixed(0)} pips)`,
@@ -245,7 +285,7 @@ export class XauusdTerminal {
 
     if (!gotNative) {
       this.usingNativeForexCandles = false;
-      await Promise.all([this._fetchProxy5mCandles(), this._fetchProxy15mTrend()]);
+      await Promise.all([this._fetchProxy5mCandles(), this._fetchProxy1hTrend()]);
     }
 
     this._rebuildCalibratedCandles();
@@ -270,11 +310,11 @@ export class XauusdTerminal {
   async _fetchTwelveDataCandles() {
     try {
       const key = encodeURIComponent(this.twelveDataKey);
-      const [res5, res15] = await Promise.all([
+      const [res5, res1h] = await Promise.all([
         fetch(`https://api.twelvedata.com/time_series?symbol=XAU/USD&interval=5min&outputsize=120&apikey=${key}`),
-        fetch(`https://api.twelvedata.com/time_series?symbol=XAU/USD&interval=15min&outputsize=65&apikey=${key}`)
+        fetch(`https://api.twelvedata.com/time_series?symbol=XAU/USD&interval=1h&outputsize=80&apikey=${key}`)
       ]);
-      const [j5, j15] = await Promise.all([res5.json(), res15.json()]);
+      const [j5, j1h] = await Promise.all([res5.json(), res1h.json()]);
       if (!Array.isArray(j5?.values) || j5.values.length < 30) {
         return false;
       }
@@ -290,14 +330,19 @@ export class XauusdTerminal {
         isClosed: idx < ordered5.length - 1
       }));
 
-      if (Array.isArray(j15?.values) && j15.values.length >= 52) {
-        const closes15 = [...j15.values].reverse().map((k) => Number(k.close));
-        this._compute15mTrendFromCloses(closes15);
+      if (Array.isArray(j1h?.values) && j1h.values.length >= 55) {
+        const candles1h = [...j1h.values].reverse().map((k) => ({
+          open: Number(k.open),
+          high: Number(k.high),
+          low: Number(k.low),
+          close: Number(k.close)
+        }));
+        this._compute1hTrendFromCandles(candles1h);
       }
 
       this.usingNativeForexCandles = true;
       this.autoBasis = 0;
-      this.feedLabel = 'NATIVE FOREX XAU/USD 5M (Twelve Data + Gold-API)';
+      this.feedLabel = 'NATIVE FOREX XAU/USD 5M + 1H (Twelve Data)';
       return true;
     } catch {
       return false;
@@ -320,8 +365,8 @@ export class XauusdTerminal {
             isClosed: idx < raw.length - 1
           }));
           this.feedLabel = this.spotXauPrice > 0
-            ? 'REAL SPOT XAU/USD (Live Gold-API Anchored)'
-            : 'LIVE 5M GOLD FEED';
+            ? 'REAL SPOT XAU/USD • MT5 EA 1:1 SYNC'
+            : 'LIVE 5M GOLD FEED • MT5 EA 1:1';
           return;
         }
       }
@@ -330,31 +375,41 @@ export class XauusdTerminal {
     }
   }
 
-  async _fetchProxy15mTrend() {
+  async _fetchProxy1hTrend() {
     try {
-      const res = await fetch('https://data-api.binance.vision/api/v3/klines?symbol=PAXGUSDT&interval=15m&limit=65');
+      const res = await fetch('https://data-api.binance.vision/api/v3/klines?symbol=PAXGUSDT&interval=1h&limit=80');
       if (!res.ok) return;
       const raw = await res.json();
-      if (!Array.isArray(raw) || raw.length < 52) return;
-      const closes = raw.map((k) => Number(k[4]));
-      this._compute15mTrendFromCloses(closes);
+      if (!Array.isArray(raw) || raw.length < 55) return;
+      const candles1h = raw.map((k) => ({
+        open: Number(k[1]),
+        high: Number(k[2]),
+        low: Number(k[3]),
+        close: Number(k[4])
+      }));
+      this._compute1hTrendFromCandles(candles1h);
     } catch {
-      // Keep previous trend
+      // Keep previous 1H trend
     }
   }
 
-  _compute15mTrendFromCloses(closes) {
+  _compute1hTrendFromCandles(candles1h) {
+    // Use confirmed closed 1H bar (shift = 1 in MQL5)
+    const closed1h = candles1h.slice(0, -1);
+    if (closed1h.length < 52) return;
+    const closes = closed1h.map((c) => c.close);
     const ema21Arr = INDICATORS.calcEMA(closes, 21);
     const ema50Arr = INDICATORS.calcEMA(closes, 50);
     const last = closes[closes.length - 1];
     const e21 = ema21Arr[ema21Arr.length - 1];
     const e50 = ema50Arr[ema50Arr.length - 1];
+    const adx = calcAdx14(closed1h);
     const trend = last > e50 && e21 > e50
       ? 'BULLISH'
       : last < e50 && e21 < e50
         ? 'BEARISH'
         : 'NEUTRAL';
-    this.trend15m = { trend, ema21: e21, ema50: e50 };
+    this.trend1h = { trend, ema21: e21, ema50: e50, adx, close: last };
   }
 
   _rebuildCalibratedCandles() {
@@ -387,8 +442,11 @@ export class XauusdTerminal {
     }
   }
 
+  /**
+   * 1:1 port of SwarmScalp_XAUUSD_5M.mq5 OnTick() confirmed-close signal logic.
+   */
   _evaluateSwarm() {
-    if (this.candles.length < 25) return;
+    if (this.candles.length < 55) return;
     const first = this.candles[0].open;
     const last = this.candles[this.candles.length - 1].close;
     const stats = {
@@ -397,17 +455,122 @@ export class XauusdTerminal {
       low24h: Math.min(...this.candles.map((c) => c.low))
     };
     this.analysis = INDICATORS.analyzePair('XAUUSD', this.candles, stats);
-    this.report = this.swarmEngine.evaluateAllPairs({ XAUUSD: this.analysis }).XAUUSD;
 
-    const latestBar = this.candles[this.candles.length - 1];
+    // Evaluate strictly on the last confirmed closed 5m candle (shift = 1 in MT5)
+    const closedIdx = this.candles.length - 2;
+    const prevIdx = closedIdx - 1;
+    const bar = this.candles[closedIdx];
+    const closes = this.candles.map((c) => c.close);
+
+    const ema9Arr = INDICATORS.calcEMA(closes, 9);
+    const ema21Arr = INDICATORS.calcEMA(closes, 21);
+    const ema50Arr = INDICATORS.calcEMA(closes, 50);
+    const rsiArr = INDICATORS.calcRSI(closes, 14);
+    const macdObj = INDICATORS.calcMACD(closes, 12, 26, 9);
+    const atrArr = INDICATORS.calcATR(this.candles, 14);
+
+    const c1 = bar.close;
+    const o1 = bar.open;
+    const ema9 = ema9Arr[closedIdx] || c1;
+    const ema21 = ema21Arr[closedIdx] || c1;
+    const ema50 = ema50Arr[closedIdx] || c1;
+    const rsi = rsiArr[closedIdx] || 50;
+    const hist = macdObj.histogram[closedIdx] || 0;
+    const prevHist = macdObj.histogram[prevIdx] || 0;
+    const atr = atrArr[closedIdx] || 0;
+
+    const hourUtc = new Date().getUTCHours();
+    const sessionOpen = hourUtc >= EA_SESSION_START_UTC && hourUtc < EA_SESSION_END_UTC;
+    const atrOk = atr >= EA_MIN_5M_ATR;
+    const adxOk = this.trend1h.adx >= EA_MIN_1H_ADX;
+    const h1Bull = this.trend1h.trend === 'BULLISH';
+    const h1Bear = this.trend1h.trend === 'BEARISH';
+
+    const distAtrBull = atr > 0 ? (c1 - ema21) / atr : 99;
+    const distAtrBear = atr > 0 ? (ema21 - c1) / atr : 99;
+
+    const emaStackBull = ema9 > ema21 && ema21 > ema50 && c1 > ema9 && c1 > o1 && distAtrBull <= EA_MAX_EMA21_ATR;
+    const emaStackBear = ema9 < ema21 && ema21 < ema50 && c1 < ema9 && c1 < o1 && distAtrBear <= EA_MAX_EMA21_ATR;
+
+    const momBull = hist > 0 && hist >= prevHist && rsi >= 50 && rsi <= EA_RSI_LONG_MAX;
+    const momBear = hist < 0 && hist <= prevHist && rsi <= 50 && rsi >= EA_RSI_SHORT_MIN;
+
+    const buySignal = sessionOpen && atrOk && adxOk && h1Bull && emaStackBull && momBull;
+    const sellSignal = sessionOpen && atrOk && adxOk && h1Bear && emaStackBear && momBear;
+
+    const action = buySignal ? 'BUY' : sellSignal ? 'SELL' : 'WAIT';
+    const targetDir = h1Bull ? 'BUY' : h1Bear ? 'SELL' : (ema9 >= ema21 ? 'BUY' : 'SELL');
+
+    const gate1Pass = h1Bull || h1Bear;
+    const gate2Pass = adxOk;
+    const gate3Pass = targetDir === 'BUY' ? emaStackBull : emaStackBear;
+    const gate4Pass = targetDir === 'BUY' ? momBull : momBear;
+    const gate5Pass = sessionOpen && atrOk;
+
+    const gates = [
+      {
+        id: 'GATE 1',
+        name: '1H Trend (EMA21 / EMA50)',
+        vote: h1Bull ? 'BUY' : h1Bear ? 'SELL' : 'WAIT',
+        pass: gate1Pass,
+        reason: `1H ${this.trend1h.trend} • EMA21 ${this.trend1h.ema21.toFixed(2)} vs EMA50 ${this.trend1h.ema50.toFixed(2)}`
+      },
+      {
+        id: 'GATE 2',
+        name: `1H ADX(14) >= ${EA_MIN_1H_ADX}`,
+        vote: adxOk ? (targetDir === 'BUY' ? 'BUY' : 'SELL') : 'WAIT',
+        pass: gate2Pass,
+        reason: adxOk
+          ? `Trending regime confirmed: 1H ADX = ${this.trend1h.adx.toFixed(1)} (>= ${EA_MIN_1H_ADX})`
+          : `Chop filter blocking trades: 1H ADX = ${this.trend1h.adx.toFixed(1)} (< ${EA_MIN_1H_ADX})`
+      },
+      {
+        id: 'GATE 3',
+        name: '5m EMA9/21/50 + Candle',
+        vote: emaStackBull ? 'BUY' : emaStackBear ? 'SELL' : 'WAIT',
+        pass: gate3Pass,
+        reason: `Close $${c1.toFixed(2)} (${c1 > o1 ? 'Green' : 'Red'}) • EMA21 dist ${(targetDir === 'BUY' ? distAtrBull : distAtrBear).toFixed(2)}x ATR (max ${EA_MAX_EMA21_ATR}x)`
+      },
+      {
+        id: 'GATE 4',
+        name: '5m MACD + RSI(28–72)',
+        vote: momBull ? 'BUY' : momBear ? 'SELL' : 'WAIT',
+        pass: gate4Pass,
+        reason: `RSI ${rsi.toFixed(1)} • MACD Hist ${hist >= 0 ? '+' : ''}${hist.toFixed(2)} (${hist >= prevHist ? 'rising' : 'falling'})`
+      },
+      {
+        id: 'GATE 5',
+        name: 'London/NY & ATR >= $1.50',
+        vote: gate5Pass ? (targetDir === 'BUY' ? 'BUY' : 'SELL') : 'WAIT',
+        pass: gate5Pass,
+        reason: `UTC ${String(hourUtc).padStart(2, '0')}:xx (${sessionOpen ? 'OPEN 07–20' : 'CLOSED'}) • 5m ATR $${atr.toFixed(2)}`
+      }
+    ];
+
+    const gatesPassed = gates.filter((g) => g.pass).length;
+    const firstBlocker = gates.find((g) => !g.pass)?.name || null;
+
+    this.eaEval = {
+      action,
+      targetDir,
+      confidence: Math.round((gatesPassed / 5) * 100),
+      gatesPassed,
+      gates,
+      firstBlocker,
+      sessionOpen,
+      atr5m: atr,
+      rsi5m: rsi,
+      adx1h: this.trend1h.adx,
+      closedBarTime: bar.time
+    };
+
     const s = this._getSuggestion();
     if (
-      latestBar &&
-      latestBar.time !== this.lastLoggedBarTime &&
-      (s.action === 'BUY' || s.action === 'SELL') &&
-      s.confidence >= 68
+      bar &&
+      bar.time !== this.lastLoggedBarTime &&
+      (s.action === 'BUY' || s.action === 'SELL')
     ) {
-      this.lastLoggedBarTime = latestBar.time;
+      this.lastLoggedBarTime = bar.time;
       this.signalLog.unshift({
         time: Date.now(),
         action: s.action,
@@ -417,7 +580,7 @@ export class XauusdTerminal {
         tp1: s.tp1,
         tp2: s.tp2,
         lots: s.suggestedLots,
-        trendAligned: s.trendAligned
+        trendAligned: true
       });
       if (this.signalLog.length > 20) this.signalLog.pop();
     }
@@ -429,19 +592,18 @@ export class XauusdTerminal {
         ? this.spotXauPrice + this.priceOffset
         : (this.analysis?.price || 0)
     );
-    const atr = Math.max(this.analysis?.atr || 2.0, 0.6);
-    const rawAction = this.report?.action === 'LONG' ? 'BUY' : this.report?.action === 'SHORT' ? 'SELL' : 'WAIT';
-    const confidence = this.report?.confidence || 0;
+    const ev = this.eaEval;
+    const atr = Math.max(ev?.atr5m || this.analysis?.atr || 2.0, 0.5);
+    const rawAction = ev?.action || 'WAIT';
+    const confidence = ev?.confidence || 0;
+    const gatesPassed = ev?.gatesPassed || 0;
+    const t1h = this.trend1h.trend;
+    const dirSide = rawAction !== 'WAIT' ? rawAction : (ev?.targetDir || (t1h === 'BEARISH' ? 'SELL' : 'BUY'));
 
-    const t15 = this.trend15m.trend;
-    const trendAligned =
-      (rawAction === 'BUY' && t15 !== 'BEARISH') ||
-      (rawAction === 'SELL' && t15 !== 'BULLISH');
-
-    const dirSide = rawAction !== 'WAIT' ? rawAction : (t15 === 'BEARISH' ? 'SELL' : 'BUY');
-    const slDist = r2(atr * this.slAtrMult);
-    const tp1Dist = r2(atr * Math.max(1.2, this.tpAtrMult * 0.6));
-    const tp2Dist = r2(atr * this.tpAtrMult);
+    // Exact 1:1 SL/TP floor math from SwarmScalp_XAUUSD_5M.mq5
+    const slDist = r2(Math.max(atr * this.slAtrMult, 0.80));
+    const tp1Dist = r2(Math.max(atr * Math.max(1.2, this.tpAtrMult * 0.6), 1.00));
+    const tp2Dist = r2(Math.max(atr * this.tpAtrMult, 1.30));
 
     const sl = r2(dirSide === 'SELL' ? entry + slDist : entry - slDist);
     const tp1 = r2(dirSide === 'SELL' ? entry - tp1Dist : entry + tp1Dist);
@@ -462,8 +624,12 @@ export class XauusdTerminal {
       action: rawAction,
       dirSide,
       confidence,
-      trendAligned,
-      t15,
+      gatesPassed,
+      firstBlocker: ev?.firstBlocker || null,
+      sessionOpen: ev?.sessionOpen ?? false,
+      trendAligned: t1h !== 'NEUTRAL',
+      t1h,
+      adx1h: this.trend1h.adx,
       entry,
       sl,
       tp1,
@@ -514,46 +680,50 @@ export class XauusdTerminal {
     set('xau-price-live', `$${s.entry.toFixed(2)}`);
     set(
       'xau-15m-trend',
-      s.t15,
-      s.t15 === 'BULLISH' ? 'text-green' : s.t15 === 'BEARISH' ? 'text-red' : 'text-gold'
+      `${s.t1h} (ADX ${s.adx1h.toFixed(1)})`,
+      s.t1h === 'BULLISH' ? 'text-green' : s.t1h === 'BEARISH' ? 'text-red' : 'text-gold'
     );
-    set('xau-atr-readout', this.analysis ? `$${this.analysis.atr.toFixed(2)} (${(this.analysis.atr / PIP_SIZE).toFixed(0)}p)` : '--');
-    set('xau-rsi-readout', this.analysis ? this.analysis.rsi.toFixed(1) : '--');
-    set('xau-rvol-readout', this.analysis ? `${this.analysis.rvol.toFixed(2)}x` : '--');
+    const atrVal = this.eaEval?.atr5m ?? this.analysis?.atr ?? 0;
+    const rsiVal = this.eaEval?.rsi5m ?? this.analysis?.rsi ?? 0;
+    set('xau-atr-readout', atrVal > 0 ? `$${atrVal.toFixed(2)} (${(atrVal / PIP_SIZE).toFixed(0)}p)` : '--');
+    set('xau-rsi-readout', rsiVal > 0 ? rsiVal.toFixed(1) : '--');
+    set(
+      'xau-rvol-readout',
+      `${s.adx1h.toFixed(1)}`,
+      s.adx1h >= EA_MIN_1H_ADX ? 'text-green' : 'text-gold'
+    );
   }
 
   renderSwarmPanel() {
     const badge = document.getElementById('xau-swarm-signal-badge');
     const confEl = document.getElementById('xau-swarm-confidence');
     const listEl = document.getElementById('xau-agents-list');
-    if (!this.report) return;
+    if (!this.eaEval) return;
 
-    const action = this.report.action === 'LONG' ? 'BUY' : this.report.action === 'SHORT' ? 'SELL' : 'WAIT';
+    const { action, gatesPassed, gates, sessionOpen } = this.eaEval;
     if (badge) {
-      badge.textContent = `${action} • ${this.report.confidence}%`;
+      badge.textContent = `${action} • ${gatesPassed}/5 GATES`;
       badge.className = `xau-signal-pill ${action.toLowerCase()}`;
     }
     if (confEl) {
-      confEl.textContent = this.report.agentsAligned ? 'Aligned' : 'Mixed';
+      confEl.textContent = sessionOpen ? 'OPEN (07–20 UTC)' : 'CLOSED';
+      confEl.classList.remove('text-green', 'text-red', 'text-gold');
+      confEl.classList.add(sessionOpen ? 'text-green' : 'text-red');
     }
     if (!listEl) return;
 
-    const rawAgents = this.report.agents;
-    const agents = Array.isArray(rawAgents)
-      ? rawAgents
-      : (rawAgents && typeof rawAgents === 'object' ? Object.values(rawAgents).filter(Boolean) : []);
-    listEl.innerHTML = agents
-      .map((ag) => {
-        const vote = ag.vote === 'LONG' ? 'BUY' : ag.vote === 'SHORT' ? 'SELL' : (ag.vote || ag.action || 'WAIT');
-        const cls = vote === 'BUY' ? 'bull' : vote === 'SELL' ? 'bear' : 'neut';
+    listEl.innerHTML = gates
+      .map((g) => {
+        const cls = g.pass ? (g.vote === 'SELL' ? 'bear' : 'bull') : 'neut';
+        const pill = g.pass ? g.vote : 'WAIT';
         return `
           <div class="agent-card">
             <div class="agent-card-top">
-              <span class="agent-id">${ag.agentId || ag.id || 'AGENT'}</span>
-              <span class="agent-name">${ag.name || ag.role || ''}</span>
-              <span class="agent-vote ${cls}">${vote}</span>
+              <span class="agent-id">${g.id}</span>
+              <span class="agent-name">${g.name}</span>
+              <span class="agent-vote ${cls}">${pill}</span>
             </div>
-            <div class="agent-reason">${ag.reasoning || ag.summary || ''}</div>
+            <div class="agent-reason">${g.reason}</div>
           </div>
         `;
       })
@@ -572,7 +742,7 @@ export class XauusdTerminal {
           sizeUsdt: s.suggestedLots * CONTRACT_SIZE * s.entry,
           marginUsdt: (s.suggestedLots * CONTRACT_SIZE * s.entry) / 100,
           leverage: 100,
-          label: `SUGGESTED ${s.action} (${s.suggestedLots.toFixed(2)}L)`
+          label: `EA SIGNAL ${s.action} (${s.suggestedLots.toFixed(2)}L)`
         }
       : null;
 
@@ -608,10 +778,8 @@ export class XauusdTerminal {
     if (banner) {
       banner.className = `xau-verdict-banner ${s.action.toLowerCase()}`;
       const statusText = s.action === 'WAIT'
-        ? `WAIT — No High-Conviction 5M Setup (${s.confidence}%)`
-        : !s.trendAligned
-          ? `${s.action} (${s.confidence}%) • Caution: Against 15m ${s.t15} Trend`
-          : `SUGGESTED ${s.action} XAUUSD • ${s.confidence}% Conf (15m Aligned)`;
+        ? `WAIT (${s.gatesPassed}/5 EA Gates) • Blocked: ${s.firstBlocker || 'Scanning'}`
+        : `MT5 EA ${s.action} XAUUSD • 5/5 Gates Passed (1H ADX ${s.adx1h.toFixed(1)})`;
       banner.textContent = statusText;
     }
 
@@ -634,7 +802,7 @@ export class XauusdTerminal {
     if (!body) return;
 
     if (!this.signalLog.length) {
-      body.innerHTML = `<tr><td colspan="7" class="empty-cell">Monitoring 5m Gold bars — confirmed BUY/SELL trade suggestions (&ge; 68% conf) appear here.</td></tr>`;
+      body.innerHTML = `<tr><td colspan="7" class="empty-cell">Monitoring 5m Gold bars (MT5 EA 1:1) — confirmed 5/5 gate BUY/SELL signals appear here.</td></tr>`;
       return;
     }
 
@@ -645,7 +813,7 @@ export class XauusdTerminal {
           <tr>
             <td>${ts} UTC</td>
             <td><span class="side-pill ${item.action === 'BUY' ? 'long' : 'short'}">${item.action}</span></td>
-            <td>${item.confidence}%</td>
+            <td>5/5</td>
             <td>$${item.entry.toFixed(2)}</td>
             <td class="text-red">$${item.sl.toFixed(2)}</td>
             <td class="text-green">$${item.tp1.toFixed(2)} / $${item.tp2.toFixed(2)}</td>

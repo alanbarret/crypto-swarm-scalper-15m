@@ -785,25 +785,19 @@
               <div class="xau-preview-row"><span>Reward : Risk (TP2)</span><strong id="xau-sug-rr">--</strong></div>
             </div>
 
-            <div class="xau-field xau-two-col">
-              <div>
-                <label for="xau-calc-balance">Your MT5 Balance ($)</label>
-                <input id="xau-calc-balance" type="number" min="10" max="10000000" step="50" value="1000" class="modal-input" />
-              </div>
-              <div>
-                <label for="xau-calc-risk">Risk Per Trade (%)</label>
-                <input id="xau-calc-risk" type="number" min="0.1" max="20" step="0.25" value="1.0" class="modal-input" />
-              </div>
+            <div class="xau-field">
+              <label for="xau-input-lots">Lot Size (MT5 Forex Lots • 0.01 = 1 oz)</label>
+              <input id="xau-input-lots" type="number" min="0.01" max="50" step="0.01" value="0.01" class="modal-input" />
             </div>
 
             <div class="xau-field xau-two-col">
               <div>
                 <label for="xau-input-sl-atr">SL (ATR×)</label>
-                <input id="xau-input-sl-atr" type="number" min="0.5" max="6" step="0.1" value="1.5" class="modal-input" />
+                <input id="xau-input-sl-atr" type="number" min="0.5" max="6" step="0.1" value="1.8" class="modal-input" />
               </div>
               <div>
                 <label for="xau-input-tp-atr">TP2 (ATR×)</label>
-                <input id="xau-input-tp-atr" type="number" min="0.8" max="10" step="0.1" value="2.5" class="modal-input" />
+                <input id="xau-input-tp-atr" type="number" min="0.8" max="10" step="0.1" value="3.0" class="modal-input" />
               </div>
             </div>
 
@@ -870,6 +864,6 @@
     <div id="toast-container" class="toast-container" aria-live="polite"></div>
   </div>
 
-  <script type="module" src="./js/app.js?v=35"></script>
+  <script type="module" src="./js/app.js?v=36"></script>
 </body>
 </html>

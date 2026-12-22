@@ -31,10 +31,11 @@ jobs:
           MT5_API_KEY: ${{ secrets.MT5_API_KEY }}
           XAU_SYMBOL: ${{ vars.XAU_SYMBOL || 'XAUUSD' }}
           DRY_RUN: ${{ github.event.inputs.dry_run || 'false' }}
+          FIXED_LOTS: '0.01'
           RISK_PCT: '1.0'
           MAX_LOTS: '1.0'
-          SL_ATR_MULT: '1.5'
-          TP_ATR_MULT: '2.5'
+          SL_ATR_MULT: '1.8'
+          TP_ATR_MULT: '3.0'
           CONFIDENCE_THRESHOLD: '68'
           MAX_CONCURRENT_POSITIONS: '2'
           MIN_15M_ADX: '20'

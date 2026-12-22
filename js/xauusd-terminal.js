@@ -49,8 +49,7 @@ export class XauusdTerminal {
     this.lastLoggedBarTime = 0;
 
     const prefs = this._loadPrefs();
-    this.accountBalance = prefs.accountBalance;
-    this.riskPct = prefs.riskPct;
+    this.lotSize = prefs.lotSize;
     this.slAtrMult = prefs.slAtrMult;
     this.tpAtrMult = prefs.tpAtrMult;
     this.priceOffset = prefs.priceOffset;
@@ -63,10 +62,9 @@ export class XauusdTerminal {
       if (raw) {
         const p = JSON.parse(raw);
         return {
-          accountBalance: Number(p.accountBalance) > 0 ? Number(p.accountBalance) : 1000,
-          riskPct: Number(p.riskPct) > 0 ? Number(p.riskPct) : 1.0,
-          slAtrMult: Number(p.slAtrMult) > 0 ? Number(p.slAtrMult) : 1.5,
-          tpAtrMult: Number(p.tpAtrMult) > 0 ? Number(p.tpAtrMult) : 2.5,
+          lotSize: Number(p.lotSize) >= 0.01 ? Number(p.lotSize) : 0.01,
+          slAtrMult: Number(p.slAtrMult) > 0 ? Number(p.slAtrMult) : 1.8,
+          tpAtrMult: Number(p.tpAtrMult) > 0 ? Number(p.tpAtrMult) : 3.0,
           priceOffset: Number.isFinite(Number(p.priceOffset)) ? Number(p.priceOffset) : 0,
           twelveDataKey: String(p.twelveDataKey || '').trim()
         };
@@ -74,7 +72,7 @@ export class XauusdTerminal {
     } catch {
       // Ignore storage errors
     }
-    return { accountBalance: 1000, riskPct: 1.0, slAtrMult: 1.5, tpAtrMult: 2.5, priceOffset: 0, twelveDataKey: '' };
+    return { lotSize: 0.01, slAtrMult: 1.8, tpAtrMult: 3.0, priceOffset: 0, twelveDataKey: '' };
   }
 
   _savePrefs() {
@@ -82,8 +80,7 @@ export class XauusdTerminal {
       localStorage.setItem(
         XAU_PREFS_KEY,
         JSON.stringify({
-          accountBalance: this.accountBalance,
-          riskPct: this.riskPct,
+          lotSize: this.lotSize,
           slAtrMult: this.slAtrMult,
           tpAtrMult: this.tpAtrMult,
           priceOffset: this.priceOffset,
@@ -150,8 +147,7 @@ export class XauusdTerminal {
       const el = document.getElementById(id);
       if (el) el.value = v;
     };
-    setVal('xau-calc-balance', this.accountBalance);
-    setVal('xau-calc-risk', this.riskPct);
+    setVal('xau-input-lots', this.lotSize.toFixed(2));
     setVal('xau-input-sl-atr', this.slAtrMult);
     setVal('xau-input-tp-atr', this.tpAtrMult);
     setVal('xau-input-offset', this.priceOffset);
@@ -172,8 +168,7 @@ export class XauusdTerminal {
       });
     };
 
-    bindNum('xau-calc-balance', 10, 10000000, (v) => { this.accountBalance = v; });
-    bindNum('xau-calc-risk', 0.1, 20, (v) => { this.riskPct = v; });
+    bindNum('xau-input-lots', 0.01, 50, (v) => { this.lotSize = Number(v.toFixed(2)); });
     bindNum('xau-input-offset', -250, 250, (v) => { this.priceOffset = v; });
 
     bindNum('xau-input-sl-atr', 0.5, 6, (v) => {
@@ -232,7 +227,7 @@ export class XauusdTerminal {
           `SL: ${s.sl.toFixed(2)} (${s.slPips.toFixed(0)} pips)`,
           `TP1: ${s.tp1.toFixed(2)} (${s.tp1Pips.toFixed(0)} pips)`,
           `TP2: ${s.tp2.toFixed(2)} (${s.tp2Pips.toFixed(0)} pips)`,
-          `Suggested Lot: ${s.suggestedLots.toFixed(2)} (${this.riskPct}% risk = $${s.riskBudget.toFixed(2)})`
+          `Lot Size: ${s.suggestedLots.toFixed(2)} (SL Risk = $${s.riskBudget.toFixed(2)})`
         ].join('\n');
         navigator.clipboard?.writeText(summary).catch(() => {});
         this.showToast('Copied full XAUUSD 5M Entry / SL / TP setup to clipboard', 'success');
@@ -457,9 +452,8 @@ export class XauusdTerminal {
     const tp2Pips = tp2Dist / PIP_SIZE;
     const rr = slDist > 0 ? tp2Dist / slDist : 0;
 
-    const riskBudget = this.accountBalance * (this.riskPct / 100);
-    const rawLots = slDist > 0 ? riskBudget / (slDist * CONTRACT_SIZE) : 0.01;
-    const suggestedLots = Number(Math.max(0.01, Math.min(50, Math.floor(rawLots * 100) / 100)).toFixed(2));
+    const suggestedLots = Number(Math.max(0.01, Math.min(50, this.lotSize || 0.01)).toFixed(2));
+    const riskBudget = slDist * suggestedLots * CONTRACT_SIZE;
     const pipValue = suggestedLots * CONTRACT_SIZE * PIP_SIZE;
     const rewardTp1Usd = tp1Dist * suggestedLots * CONTRACT_SIZE;
     const rewardTp2Usd = tp2Dist * suggestedLots * CONTRACT_SIZE;

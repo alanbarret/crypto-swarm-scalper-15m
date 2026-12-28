@@ -1320,20 +1320,7 @@ class SwarmScalperApp {
       p => p.symbol === this.activeSymbol
     ) || null;
 
-    // Proposed Swarm Setup overlay
-    const plan = this.currentProposedPlan;
-    const proposedSetup = plan
-      ? {
-          side: plan.side,
-          entryPrice: plan.entryPrice,
-          tpPrice: plan.tpPrice,
-          slPrice: plan.slPrice,
-          sizeUsdt: plan.notionalUsdt,
-          marginUsdt: plan.marginUsdt,
-          leverage: plan.leverage
-        }
-      : null;
-
+    // Only draw trade Entry / TP / SL overlays on the Crypto chart when there is an actual open position
     this.chart.setData(
       candles,
       {
@@ -1348,7 +1335,7 @@ class SwarmScalperApp {
       {
         symbol: this.activeSymbol,
         pricePrecision: decimals,
-        proposedSetup,
+        proposedSetup: null,
         activePosition: activePos
           ? {
               side: activePos.side,

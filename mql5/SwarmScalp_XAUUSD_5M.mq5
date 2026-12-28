@@ -26,6 +26,7 @@ input int    InpEndHourUTC      = 20;     // Session End Hour (Server/UTC)
 input int    InpMaxPositions    = 1;      // Max Concurrent Open XAUUSD Positions (1 = no double-stacking)
 input double InpBeTriggerPct    = 0.60;   // Move SL to Breakeven at 60% of TP Distance (0 = off)
 input double InpBeLockUsd       = 0.15;   // Profit Buffer ($) Locked In at Breakeven
+input double InpDailyLossCapUsd = 20.0;   // Daily Realized Loss Cap ($) Before Pausing Until Next Day
 input int    InpLossCooldownMin = 30;     // Cooldown After Stop-Out (Minutes)
 input ulong  InpMagic           = 50505;  // EA Magic Number
 
@@ -230,6 +231,41 @@ void ManageBreakeven()
 }
 
 //+------------------------------------------------------------------+
+//| Daily realized loss circuit breaker (pauses until next day)      |
+//+------------------------------------------------------------------+
+bool IsDailyLossCapHit()
+{
+   if(InpDailyLossCapUsd <= 0.0)
+      return false;
+
+   datetime now = TimeCurrent();
+   MqlDateTime dt;
+   TimeToStruct(now, dt);
+   dt.hour = 0; dt.min = 0; dt.sec = 0;
+   datetime dayStart = StructToTime(dt);
+
+   if(!HistorySelect(dayStart, now))
+      return false;
+
+   double netDay = 0.0;
+   int total = HistoryDealsTotal();
+   for(int i = 0; i < total; i++)
+   {
+      ulong dealTicket = HistoryDealGetTicket(i);
+      if(dealTicket == 0) continue;
+      if(HistoryDealGetString(DEAL_SYMBOL) != _Symbol) continue;
+      if(HistoryDealGetInteger(DEAL_MAGIC) != (long)InpMagic) continue;
+      long entryType = HistoryDealGetInteger(DEAL_ENTRY);
+      if(entryType != DEAL_ENTRY_OUT && entryType != DEAL_ENTRY_INOUT) continue;
+
+      netDay += HistoryDealGetDouble(dealTicket, DEAL_PROFIT)
+              + HistoryDealGetDouble(dealTicket, DEAL_SWAP)
+              + HistoryDealGetDouble(dealTicket, DEAL_COMMISSION);
+   }
+   return (netDay <= -InpDailyLossCapUsd);
+}
+
+//+------------------------------------------------------------------+
 //| Main Tick Handler — Evaluates strictly on confirmed M5 close     |
 //+------------------------------------------------------------------+
 void OnTick()
@@ -251,10 +287,12 @@ void OnTick()
          return;
    }
 
-   // 2. Max concurrent positions & post-loss cooldown
+   // 2. Max concurrent positions, post-loss cooldown & daily loss cap
    if(CountOpenPositions() >= InpMaxPositions)
       return;
    if(IsInLossCooldown())
+      return;
+   if(IsDailyLossCapHit())
       return;
 
    // 3. Spread guard

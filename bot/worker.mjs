@@ -25,7 +25,8 @@ const CFG = {
   tpAtrMult: Number(process.env.TP_ATR_MULT || 3.0),
   beTriggerPct: Number(process.env.BE_TRIGGER_PCT || 0.85),
   confidenceThreshold: Number(process.env.CONFIDENCE_THRESHOLD || 68),
-  maxConcurrentPositions: Number(process.env.MAX_CONCURRENT_POSITIONS || 4),
+  maxConcurrentPositions: Number(process.env.MAX_CONCURRENT_POSITIONS || 2),
+  maxSameDirection: Number(process.env.MAX_SAME_DIRECTION || 1),
   allowedPairs: (process.env.ALLOWED_PAIRS || 'BTCUSDT,ETHUSDT,SOLUSDT,BNBUSDT,XRPUSDT')
     .split(',')
     .map((s) => s.trim().toUpperCase())
@@ -33,6 +34,7 @@ const CFG = {
   cooldownMinutes: Number(process.env.COOLDOWN_MINUTES || 90),
   use1hTrendFilter: process.env.USE_1H_TREND_FILTER !== 'false',
   strict1hAlignment: process.env.STRICT_1H_ALIGNMENT !== 'false',
+  use1hEma200Filter: process.env.USE_1H_EMA200_FILTER !== 'false',
   maxEma21Atr: Number(process.env.MAX_EMA21_ATR || 2.2),
   rsiShortMin: Number(process.env.RSI_SHORT_MIN || 28),
   rsiLongMax: Number(process.env.RSI_LONG_MAX || 72),
@@ -101,7 +103,7 @@ async function fetch1hTrend(symbol, isBybit, bybitEnv) {
   if (isBybit) {
     const base = bybitEnv === 'TESTNET' ? 'https://api-testnet.bybit.com' : 'https://api-demo.bybit.com';
     try {
-      const res = await fetch(`${base}/v5/market/kline?category=linear&symbol=${symbol}&interval=60&limit=80`);
+      const res = await fetch(`${base}/v5/market/kline?category=linear&symbol=${symbol}&interval=60&limit=220`);
       if (res.ok) {
         const json = await res.json();
         const list = json?.result?.list;
@@ -121,7 +123,7 @@ async function fetch1hTrend(symbol, isBybit, bybitEnv) {
   }
   if (candles.length < 52) {
     try {
-      const res = await fetch(`https://data-api.binance.vision/api/v3/klines?symbol=${symbol}&interval=1h&limit=80`);
+      const res = await fetch(`https://data-api.binance.vision/api/v3/klines?symbol=${symbol}&interval=1h&limit=220`);
       if (res.ok) {
         const raw = await res.json();
         if (Array.isArray(raw) && raw.length >= 52) {
@@ -133,21 +135,22 @@ async function fetch1hTrend(symbol, isBybit, bybitEnv) {
         }
       }
     } catch {
-      return { trend: 'NEUTRAL', adx: 0, price: 0, ema21: 0, ema50: 0 };
+      return { trend: 'NEUTRAL', adx: 0, price: 0, ema21: 0, ema50: 0, ema200: 0 };
     }
   }
-  if (candles.length < 52) return { trend: 'NEUTRAL', adx: 0, price: 0, ema21: 0, ema50: 0 };
+  if (candles.length < 52) return { trend: 'NEUTRAL', adx: 0, price: 0, ema21: 0, ema50: 0, ema200: 0 };
   const closes = candles.map((c) => c.close);
   const price = closes[closes.length - 1];
   const ema21 = calcEmaLast(closes, 21);
   const ema50 = calcEmaLast(closes, 50);
+  const ema200 = calcEmaLast(closes, 200) || ema50;
   const adx = calcAdxLast(candles, 14);
   const trend = price > ema50 && ema21 > ema50
     ? 'BULLISH'
     : price < ema50 && ema21 < ema50
       ? 'BEARISH'
       : 'NEUTRAL';
-  return { trend, adx, price, ema21, ema50 };
+  return { trend, adx, price, ema21, ema50, ema200 };
 }
 
 async function main() {
@@ -384,6 +387,12 @@ async function main() {
     );
   }
 
+  const openSideCounts = { LONG: 0, SHORT: 0 };
+  for (const pos of openPositions) {
+    const s = isBybit ? pos.side : 'LONG';
+    if (s === 'LONG' || s === 'SHORT') openSideCounts[s]++;
+  }
+
   const btc1hTrend = trend1hByPair.BTCUSDT?.trend || 'NEUTRAL';
 
   const candidates = Object.values(reports)
@@ -399,6 +408,10 @@ async function main() {
       if (r.confidence < CFG.confidenceThreshold) return false;
       if (!r.agentsAligned) return false;
       if (openSymbols.has(r.symbol)) return false;
+      if (CFG.maxSameDirection > 0 && (openSideCounts[r.action] || 0) >= CFG.maxSameDirection) {
+        console.log(`   [CORR_CAP] Blocked ${r.symbol} ${r.action} (already have ${openSideCounts[r.action]}/${CFG.maxSameDirection} open ${r.action} position)`);
+        return false;
+      }
 
       // 15m ATR% volatility floor: skip dead low-volatility sessions where swings can't clear fees
       const atrPct15 = signalAnalysesByPair[r.symbol]?.atrPct ?? 0;
@@ -440,6 +453,17 @@ async function main() {
       if (CFG.min1hAdx > 0 && pair1hInfo && pair1hInfo.adx < CFG.min1hAdx) {
         console.log(`   [ADX_CHOP] Blocked choppy ${r.symbol} ${r.action} (1H ADX ${pair1hInfo.adx.toFixed(1)} < ${CFG.min1hAdx})`);
         return false;
+      }
+
+      if (CFG.use1hEma200Filter && pair1hInfo && pair1hInfo.ema200 > 0) {
+        if (r.action === 'LONG' && pair1hInfo.price < pair1hInfo.ema200) {
+          console.log(`   [EMA200_MACRO] Blocked counter-macro LONG ${r.symbol} (1H $${pair1hInfo.price.toFixed(2)} < EMA200 $${pair1hInfo.ema200.toFixed(2)})`);
+          return false;
+        }
+        if (r.action === 'SHORT' && pair1hInfo.price > pair1hInfo.ema200) {
+          console.log(`   [EMA200_MACRO] Blocked counter-macro SHORT ${r.symbol} (1H $${pair1hInfo.price.toFixed(2)} > EMA200 $${pair1hInfo.ema200.toFixed(2)})`);
+          return false;
+        }
       }
 
       if (CFG.use1hTrendFilter) {

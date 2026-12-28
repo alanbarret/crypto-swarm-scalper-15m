@@ -14,7 +14,7 @@ input double InpFixedLots       = 0.01;   // Fixed Lot Size (0 = Auto-Lot by Ris
 input double InpRiskPct         = 1.0;    // Auto-Lot Risk % per Trade (if InpFixedLots == 0)
 input double InpSlAtrMult       = 1.8;    // Stop-Loss ATR(14) Multiplier
 input double InpTpAtrMult       = 3.0;    // Take-Profit ATR(14) Multiplier
-input double InpMin1hAdx        = 22.0;   // Minimum 1H ADX(14) Trend Strength
+input double InpMin1hAdx        = 25.0;   // Minimum 1H ADX(14) Trend Strength
 input double InpMin5mAtrUsd     = 1.50;   // Minimum 5m ATR ($) Volatility Floor
 input double InpMaxSpreadUsd    = 0.80;   // Maximum Allowed Spread ($0.80 = 8 pips)
 input double InpRsiShortMin     = 28.0;   // Block Exhausted SELL Below 5m RSI
@@ -23,7 +23,9 @@ input double InpMaxEma21Atr     = 2.2;    // Max Distance from 5m EMA21 (ATR mul
 input bool   InpSessionFilter   = true;   // Trade London + NY Session Only (07-20 UTC)
 input int    InpStartHourUTC    = 7;      // Session Start Hour (Server/UTC)
 input int    InpEndHourUTC      = 20;     // Session End Hour (Server/UTC)
-input int    InpMaxPositions    = 2;      // Max Concurrent Open XAUUSD Positions
+input int    InpMaxPositions    = 1;      // Max Concurrent Open XAUUSD Positions (1 = no double-stacking)
+input double InpBeTriggerPct    = 0.60;   // Move SL to Breakeven at 60% of TP Distance (0 = off)
+input double InpBeLockUsd       = 0.15;   // Profit Buffer ($) Locked In at Breakeven
 input int    InpLossCooldownMin = 30;     // Cooldown After Stop-Out (Minutes)
 input ulong  InpMagic           = 50505;  // EA Magic Number
 
@@ -154,8 +156,8 @@ int OnInit()
       return INIT_FAILED;
    }
 
-   PrintFormat("[SWARM_XAU_5M] Initialized on %s | Lots=%.2f | SL=%.1fx ATR | TP=%.1fx ATR | 1H ADX>=%.1f",
-               _Symbol, InpFixedLots, InpSlAtrMult, InpTpAtrMult, InpMin1hAdx);
+   PrintFormat("[SWARM_XAU_5M] Initialized on %s | Lots=%.2f | MaxPos=%d | SL=%.1fx ATR | TP=%.1fx ATR | BE@%.0f%% | 1H ADX>=%.1f",
+               _Symbol, InpFixedLots, InpMaxPositions, InpSlAtrMult, InpTpAtrMult, InpBeTriggerPct * 100.0, InpMin1hAdx);
    return INIT_SUCCEEDED;
 }
 
@@ -176,10 +178,65 @@ void OnDeinit(const int reason)
 }
 
 //+------------------------------------------------------------------+
+//| Move SL to Breakeven (+buffer) once price reaches 60% of TP      |
+//+------------------------------------------------------------------+
+void ManageBreakeven()
+{
+   if(InpBeTriggerPct <= 0.0)
+      return;
+
+   int digits = (int)SymbolInfoInteger(_Symbol, SYMBOL_DIGITS);
+   double bid = SymbolInfoDouble(_Symbol, SYMBOL_BID);
+   double ask = SymbolInfoDouble(_Symbol, SYMBOL_ASK);
+
+   for(int i = PositionsTotal() - 1; i >= 0; i--)
+   {
+      ulong ticket = PositionGetTicket(i);
+      if(ticket == 0) continue;
+      if(PositionGetString(POSITION_SYMBOL) != _Symbol) continue;
+      if(PositionGetInteger(POSITION_MAGIC) != (long)InpMagic) continue;
+
+      long   posType = PositionGetInteger(POSITION_TYPE);
+      double openPx  = PositionGetDouble(POSITION_PRICE_OPEN);
+      double sl      = PositionGetDouble(POSITION_SL);
+      double tp      = PositionGetDouble(POSITION_TP);
+      if(tp <= 0.0) continue;
+
+      if(posType == POSITION_TYPE_BUY)
+      {
+         double tpDist = tp - openPx;
+         if(tpDist <= 0.0) continue;
+         double triggerPx = openPx + tpDist * InpBeTriggerPct;
+         double newSl     = NormalizeDouble(openPx + InpBeLockUsd, digits);
+         if(bid >= triggerPx && (sl < newSl - _Point || sl == 0.0))
+         {
+            if(g_trade.PositionModify(ticket, newSl, tp))
+               PrintFormat("[SWARM_XAU_5M] BE LOCKED BUY #%I64u | SL -> %.2f (Entry %.2f)", ticket, newSl, openPx);
+         }
+      }
+      else if(posType == POSITION_TYPE_SELL)
+      {
+         double tpDist = openPx - tp;
+         if(tpDist <= 0.0) continue;
+         double triggerPx = openPx - tpDist * InpBeTriggerPct;
+         double newSl     = NormalizeDouble(openPx - InpBeLockUsd, digits);
+         if(ask <= triggerPx && (sl > newSl + _Point || sl == 0.0))
+         {
+            if(g_trade.PositionModify(ticket, newSl, tp))
+               PrintFormat("[SWARM_XAU_5M] BE LOCKED SELL #%I64u | SL -> %.2f (Entry %.2f)", ticket, newSl, openPx);
+         }
+      }
+   }
+}
+
+//+------------------------------------------------------------------+
 //| Main Tick Handler — Evaluates strictly on confirmed M5 close     |
 //+------------------------------------------------------------------+
 void OnTick()
 {
+   // Protect open positions on every tick (move SL to BE at 60% of TP)
+   ManageBreakeven();
+
    datetime barTime = iTime(_Symbol, PERIOD_M5, 0);
    if(barTime == 0 || barTime == g_lastBarTime)
       return; // Only evaluate once per confirmed closed 5m candle

@@ -15,7 +15,7 @@ const PIP_SIZE = 0.10;     // 1 pip on XAUUSD = $0.10 move
 const FIVE_MIN_MS = 5 * 60 * 1000;
 
 // Exact 1:1 thresholds from mql5/SwarmScalp_XAUUSD_5M.mq5
-const EA_MIN_1H_ADX = 22.0;
+const EA_MIN_1H_ADX = 25.0;
 const EA_MIN_5M_ATR = 1.50;
 const EA_RSI_SHORT_MIN = 28.0;
 const EA_RSI_LONG_MAX = 72.0;

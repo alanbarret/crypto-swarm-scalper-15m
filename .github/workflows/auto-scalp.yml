@@ -58,7 +58,7 @@ jobs:
           MAX_EMA21_ATR: '2.2'
           RSI_SHORT_MIN: '28'
           RSI_LONG_MAX: '72'
-          MIN_1H_ADX: '22'
+          MIN_1H_ADX: '25'
           MIN_ATR_PCT: '0.30'
           USE_MAKER_ORDERS: 'true'
           CONFIRMED_CLOSE_ONLY: 'true'

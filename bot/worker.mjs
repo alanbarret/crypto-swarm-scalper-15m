@@ -36,7 +36,7 @@ const CFG = {
   maxEma21Atr: Number(process.env.MAX_EMA21_ATR || 2.2),
   rsiShortMin: Number(process.env.RSI_SHORT_MIN || 28),
   rsiLongMax: Number(process.env.RSI_LONG_MAX || 72),
-  min1hAdx: Number(process.env.MIN_1H_ADX || 22),
+  min1hAdx: Number(process.env.MIN_1H_ADX || 25),
   minAtrPct: Number(process.env.MIN_ATR_PCT || 0.30),
   useMakerOrders: process.env.USE_MAKER_ORDERS !== 'false',
   confirmedCloseOnly: process.env.CONFIRMED_CLOSE_ONLY !== 'false',

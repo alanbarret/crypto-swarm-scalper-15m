@@ -3427,16 +3427,34 @@ input[type="range"]::-webkit-slider-thumb {
     font-size: 13px;
   }
 
-  #app.xau-mode .top-command-bar {
-    padding: 6px 10px;
-    height: auto !important;
-  }
-
+  .topbar-left,
   #app.xau-mode .topbar-left {
     width: 100%;
     justify-content: space-between;
-    flex-wrap: nowrap;
-    gap: 8px;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .market-section-switcher {
+    width: 100%;
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 4px;
+    margin-left: 0;
+  }
+
+  .section-tab {
+    text-align: center;
+    padding: 6px 4px;
+    font-size: 10px;
+    letter-spacing: 0.01em;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  #app.xau-mode .top-command-bar {
+    padding: 6px 10px;
+    height: auto !important;
   }
 
   #app.xau-mode .brand-subtitle {

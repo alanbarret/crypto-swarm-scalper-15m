@@ -77,6 +77,7 @@ export class CandlestickChart {
     // Execution Overlays: Proposed Swarm Setup & Active Open Position
     this.proposedSetup = null; // { side, entryPrice, tpPrice, slPrice, sizeUsdt, leverage, label }
     this.activePosition = null; // { side, entryPrice, tpPrice, slPrice, sizeUsdt, leverage, marginUsdt, pnlUsdt, roePct }
+    this.tradeMarkers = []; // [{ entryIdx, entryPrice, exitIdx, exitPrice, side, outcome, pnlUsd }]
 
     // Viewport state (Zoom & Pan)
     this.visibleBars = this.options.defaultVisibleBars;
@@ -249,6 +250,9 @@ export class CandlestickChart {
     }
     if (meta.activePosition !== undefined) {
       this.activePosition = meta.activePosition;
+    }
+    if (meta.tradeMarkers !== undefined) {
+      this.tradeMarkers = Array.isArray(meta.tradeMarkers) ? meta.tradeMarkers : [];
     }
 
     this._computeOrMergeIndicators(indicators);
@@ -679,8 +683,9 @@ export class CandlestickChart {
       this._drawIndicatorLine(ctx, this.indicators.vwap, this.theme.vwap, 1.4, [5, 4]);
     }
 
-    // 9. Draw 15m Candlesticks
+    // 9. Draw Candlesticks + Backtest Entry/Exit Markers
     this._drawCandlesticks(ctx);
+    this._drawTradeMarkers(ctx);
 
     // 10. Draw Current Price Horizontal Line
     this._drawCurrentPriceLine(ctx);
@@ -972,6 +977,106 @@ export class CandlestickChart {
       ctx.fillStyle = color;
       ctx.fillRect(centerX - bodyWidth / 2, topY, bodyWidth, bodyH);
     }
+  }
+
+  /**
+   * Draw Backtest BUY / SELL entry markers, TP / SL exit markers, and dashed trade connectors
+   */
+  _drawTradeMarkers(ctx) {
+    if (!Array.isArray(this.tradeMarkers) || this.tradeMarkers.length === 0) return;
+    const { startIndex, endIndex } = this.layout;
+
+    ctx.save();
+    ctx.font = '700 9px "JetBrains Mono", monospace';
+    ctx.textAlign = 'center';
+
+    for (const m of this.tradeMarkers) {
+      const eIdx = m.entryIdx;
+      const xIdx = m.exitIdx;
+      if (eIdx == null) continue;
+      // Skip trades completely outside the visible viewport
+      const maxIdx = xIdx != null ? Math.max(eIdx, xIdx) : eIdx;
+      const minIdx = xIdx != null ? Math.min(eIdx, xIdx) : eIdx;
+      if (maxIdx < startIndex - 2 || minIdx > endIndex + 2) continue;
+
+      const isLong = m.side === 'LONG' || m.side === 'BUY';
+      const entryX = Math.round(this.indexToX(eIdx)) + 0.5;
+      const entryY = Math.round(this.priceToY(m.entryPrice));
+      const entryCandle = this.candles[eIdx];
+
+      // 1. Dashed connector line from Entry -> Exit
+      if (xIdx != null && m.exitPrice != null) {
+        const exitX = Math.round(this.indexToX(xIdx)) + 0.5;
+        const exitY = Math.round(this.priceToY(m.exitPrice));
+        const isWin = m.outcome === 'TP' || (m.pnlUsd || 0) > 0;
+
+        ctx.save();
+        ctx.strokeStyle = isWin ? 'rgba(16, 185, 129, 0.7)' : 'rgba(244, 63, 94, 0.7)';
+        ctx.lineWidth = 1.4;
+        ctx.setLineDash([4, 3]);
+        ctx.beginPath();
+        ctx.moveTo(entryX, entryY);
+        ctx.lineTo(exitX, exitY);
+        ctx.stroke();
+        ctx.restore();
+
+        // Exit Marker (✓ TP or ✕ SL)
+        if (xIdx >= startIndex && xIdx <= endIndex) {
+          const exitColor = isWin ? '#10b981' : '#f43f5e';
+          ctx.fillStyle = exitColor;
+          ctx.beginPath();
+          ctx.arc(exitX, exitY, 4.5, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.strokeStyle = '#0b1120';
+          ctx.lineWidth = 1.2;
+          ctx.stroke();
+
+          // Small pill badge above/below exit dot
+          const tagY = isWin ? exitY - 12 : exitY + 14;
+          const label = isWin ? 'TP' : 'SL';
+          const tw = ctx.measureText(label).width + 8;
+          ctx.fillStyle = isWin ? 'rgba(6, 78, 59, 0.92)' : 'rgba(136, 19, 55, 0.92)';
+          ctx.fillRect(exitX - tw / 2, tagY - 7, tw, 12);
+          ctx.fillStyle = '#ffffff';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(label, exitX, tagY - 1);
+        }
+      }
+
+      // 2. Entry Marker (▲ BUY below candle, ▼ SELL above candle)
+      if (eIdx >= startIndex && eIdx <= endIndex) {
+        const entryColor = isLong ? '#10b981' : '#f43f5e';
+        const anchorY = isLong
+          ? Math.round(this.priceToY(entryCandle ? entryCandle.low : m.entryPrice)) + 8
+          : Math.round(this.priceToY(entryCandle ? entryCandle.high : m.entryPrice)) - 8;
+
+        ctx.fillStyle = entryColor;
+        ctx.beginPath();
+        if (isLong) {
+          // Upward triangle ▲
+          ctx.moveTo(entryX, anchorY - 4);
+          ctx.lineTo(entryX - 5, anchorY + 5);
+          ctx.lineTo(entryX + 5, anchorY + 5);
+        } else {
+          // Downward triangle ▼
+          ctx.moveTo(entryX, anchorY + 4);
+          ctx.lineTo(entryX - 5, anchorY - 5);
+          ctx.lineTo(entryX + 5, anchorY - 5);
+        }
+        ctx.closePath();
+        ctx.fill();
+
+        const label = isLong ? 'BUY' : 'SELL';
+        const labelY = isLong ? anchorY + 14 : anchorY - 14;
+        const tw = ctx.measureText(label).width + 8;
+        ctx.fillStyle = isLong ? 'rgba(6, 78, 59, 0.92)' : 'rgba(136, 19, 55, 0.92)';
+        ctx.fillRect(entryX - tw / 2, labelY - 6, tw, 12);
+        ctx.fillStyle = '#ffffff';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(label, entryX, labelY);
+      }
+    }
+    ctx.restore();
   }
 
   /**

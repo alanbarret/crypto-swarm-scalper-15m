@@ -696,6 +696,35 @@
         </button>
       </div>
 
+      <!-- 5M Live Backtest Summary Strip (Win Rate, PF/PnL, Max DD, Win/Loss Streak) -->
+      <div class="xau-account-strip" aria-label="Crypto 5M Backtest Summary">
+        <div class="xau-acct-card">
+          <span class="xau-acct-label">Backtest Win Rate</span>
+          <strong id="c5m-bt-winrate" class="xau-acct-val">--</strong>
+          <small id="c5m-bt-wl" class="xau-acct-sub">0W / 0L (0 Trades)</small>
+        </div>
+        <div class="xau-acct-card">
+          <span class="xau-acct-label">Net P&amp;L / PF</span>
+          <strong id="c5m-bt-pnl" class="xau-acct-val">--</strong>
+          <small id="c5m-bt-pf" class="xau-acct-sub">PF -- • $50 Base</small>
+        </div>
+        <div class="xau-acct-card">
+          <span class="xau-acct-label">Max Drawdown</span>
+          <strong id="c5m-bt-dd" class="xau-acct-val text-red">--</strong>
+          <small class="xau-acct-sub">Peak-to-Trough</small>
+        </div>
+        <div class="xau-acct-card">
+          <span class="xau-acct-label">Max Win / Loss Streak</span>
+          <strong id="c5m-bt-streak" class="xau-acct-val">--</strong>
+          <small id="c5m-bt-cur-streak" class="xau-acct-sub">Current: --</small>
+        </div>
+        <div class="xau-acct-card xau-acct-status-card">
+          <span class="xau-acct-label">Backtest Window</span>
+          <strong id="c5m-bt-window" class="xau-acct-val text-gold">Loading 7D...</strong>
+          <small class="xau-acct-sub">▲ BUY / ▼ SELL / ✓ TP / ✕ SL marked on chart</small>
+        </div>
+      </div>
+
       <!-- 3-Column Crypto 5M Workspace (Mobile-Friendly Stack) -->
       <div class="xau-grid">
         <!-- LEFT: 5M Telemetry + 5-Gate VWAP Pullback Checklist -->
@@ -713,11 +742,11 @@
           <div id="c5m-gates-list" class="xau-agents-list"></div>
         </aside>
 
-        <!-- CENTER: Live 5M Chart + Confirmed 5M Signal Log -->
+        <!-- CENTER: Live 5M Chart (with BUY/SELL/TP/SL Markers) + Backtest Trades / Live Signals -->
         <div class="xau-center-col">
           <div class="xau-panel xau-chart-panel">
             <div class="panel-header">
-              <span class="panel-title">5-Minute Live Chart (EMA 20/50 + Session VWAP)</span>
+              <span class="panel-title">5-Minute Live Chart (EMA 20/50 + VWAP + Entry/Exit Markers)</span>
               <span class="panel-badge">SIGNAL ONLY</span>
             </div>
             <div class="xau-chart-canvas-wrap">
@@ -726,11 +755,40 @@
           </div>
 
           <div class="xau-panel xau-blotter-panel">
-            <div class="panel-header">
-              <span class="panel-title">Confirmed 5M Signals (<span id="c5m-signal-count">0</span>)</span>
+            <div class="panel-header xau-blotter-header">
+              <div class="xau-blotter-tabs" role="tablist">
+                <button type="button" class="xau-blotter-tab c5m-blotter-tab active" data-c5m-tab="backtest">
+                  Backtest Trades (<span id="c5m-bt-count">0</span>)
+                </button>
+                <button type="button" class="xau-blotter-tab c5m-blotter-tab" data-c5m-tab="signals">
+                  Live 5M Signals (<span id="c5m-signal-count">0</span>)
+                </button>
+              </div>
               <span class="panel-badge">NO AUTO-TRADES</span>
             </div>
-            <div class="xau-table-wrap">
+
+            <!-- Tab 1: Historical Backtest Trades -->
+            <div id="c5m-tab-backtest" class="xau-table-wrap">
+              <table class="xau-table">
+                <thead>
+                  <tr>
+                    <th>Entry Time</th>
+                    <th>Side</th>
+                    <th>Entry &rarr; Exit</th>
+                    <th>Result</th>
+                    <th>Qty</th>
+                    <th>Net P&amp;L</th>
+                    <th>Balance</th>
+                  </tr>
+                </thead>
+                <tbody id="c5m-bt-trades-body">
+                  <tr><td colspan="7" class="empty-cell">Running 7-day 5m backtest...</td></tr>
+                </tbody>
+              </table>
+            </div>
+
+            <!-- Tab 2: Live Confirmed 5M Signals -->
+            <div id="c5m-tab-signals" class="xau-table-wrap hidden">
               <table class="xau-table">
                 <thead>
                   <tr>
@@ -1104,6 +1162,6 @@
     <div id="toast-container" class="toast-container" aria-live="polite"></div>
   </div>
 
-  <script type="module" src="./js/app.js?v=41"></script>
+  <script type="module" src="./js/app.js?v=42"></script>
 </body>
 </html>

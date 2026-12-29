@@ -33,7 +33,7 @@
             ₿ CRYPTO 15M
           </button>
           <button id="btn-section-crypto5m" type="button" class="section-tab cyan" data-section="crypto5m" role="tab" aria-selected="false">
-            ⚡ CRYPTO 5M
+            ⚡ BTC 5M
           </button>
           <button id="btn-section-xauusd" type="button" class="section-tab gold" data-section="xauusd" role="tab" aria-selected="false">
             🥇 XAUUSD 5M
@@ -660,44 +660,26 @@
     </div>
 
     <!-- ====================================================================
-         3A. CRYPTO 5M VWAP + 20/50 EMA PULLBACK SIGNAL-ONLY SECTION (NO TRADES)
+         3A. BTCUSD 5M INVERSE PERP (25x, $50 CAP) SIGNAL-ONLY SECTION (NO TRADES)
          ==================================================================== -->
-    <section id="crypto5m-workspace" class="xauusd-workspace hidden" aria-label="Crypto 5M Signal-Only Terminal">
-      <!-- Dedicated Crypto 5M Top Sub-Bar -->
+    <section id="crypto5m-workspace" class="xauusd-workspace hidden" aria-label="BTCUSD 5M Inverse Perp Signal-Only Terminal">
+      <!-- Dedicated BTCUSD 5M Top Sub-Bar -->
       <div class="xau-topbar">
         <div class="xau-topbar-left">
-          <span class="xau-pair-badge">⚡ <span id="c5m-active-pair-label">BTCUSDT</span> <small>5M SIGNALS</small></span>
+          <span class="xau-pair-badge">⚡ BTCUSD <small>5M INVERSE</small></span>
           <span id="c5m-price-live" class="xau-live-price">$0.00</span>
+          <span id="c5m-cap-chip" class="xau-meta-chip">$50 • 25x Inverse</span>
           <span class="xau-meta-chip">15m EMA50: <strong id="c5m-15m-trend">--</strong></span>
           <span class="xau-meta-chip">5m Close: <strong id="c5m-countdown" class="text-gold">00:00</strong></span>
-          <span class="xau-feed-chip">SIGNAL ONLY • 5M VWAP + 20/50 EMA PULLBACK (NO TRADES)</span>
+          <span class="xau-feed-chip">SIGNAL ONLY • BTCUSD 25x INVERSE PERP ($50 CAP • NO TRADES)</span>
         </div>
         <div class="xau-topbar-right">
-          <button id="c5m-btn-scan" type="button" class="cmd-btn primary">⚡ Scan All 5 Pairs</button>
+          <button id="c5m-btn-scan" type="button" class="cmd-btn primary">⚡ Refresh BTC 5M</button>
         </div>
-      </div>
-
-      <!-- 5-Pair Live Scanner Strip -->
-      <div class="c5m-pair-bar" role="group" aria-label="Select 5M Crypto Pair">
-        <button type="button" class="c5m-pair-btn active" data-c5m-pair="BTCUSDT">
-          <span>BTCUSDT</span><span id="c5m-pill-BTCUSDT" class="c5m-mini-badge">--</span>
-        </button>
-        <button type="button" class="c5m-pair-btn" data-c5m-pair="ETHUSDT">
-          <span>ETHUSDT</span><span id="c5m-pill-ETHUSDT" class="c5m-mini-badge">--</span>
-        </button>
-        <button type="button" class="c5m-pair-btn" data-c5m-pair="SOLUSDT">
-          <span>SOLUSDT</span><span id="c5m-pill-SOLUSDT" class="c5m-mini-badge">--</span>
-        </button>
-        <button type="button" class="c5m-pair-btn" data-c5m-pair="BNBUSDT">
-          <span>BNBUSDT</span><span id="c5m-pill-BNBUSDT" class="c5m-mini-badge">--</span>
-        </button>
-        <button type="button" class="c5m-pair-btn" data-c5m-pair="XRPUSDT">
-          <span>XRPUSDT</span><span id="c5m-pill-XRPUSDT" class="c5m-mini-badge">--</span>
-        </button>
       </div>
 
       <!-- 5M Live Backtest Summary Strip (Win Rate, PF/PnL, Max DD, Win/Loss Streak) -->
-      <div class="xau-account-strip" aria-label="Crypto 5M Backtest Summary">
+      <div class="xau-account-strip" aria-label="BTCUSD 5M Backtest Summary">
         <div class="xau-acct-card">
           <span class="xau-acct-label">Backtest Win Rate</span>
           <strong id="c5m-bt-winrate" class="xau-acct-val">--</strong>
@@ -706,7 +688,7 @@
         <div class="xau-acct-card">
           <span class="xau-acct-label">Net P&amp;L / PF</span>
           <strong id="c5m-bt-pnl" class="xau-acct-val">--</strong>
-          <small id="c5m-bt-pf" class="xau-acct-sub">PF -- • $50 Base</small>
+          <small id="c5m-bt-pf" class="xau-acct-sub">PF -- • $50 @ 25x</small>
         </div>
         <div class="xau-acct-card">
           <span class="xau-acct-label">Max Drawdown</span>
@@ -725,12 +707,12 @@
         </div>
       </div>
 
-      <!-- 3-Column Crypto 5M Workspace (Mobile-Friendly Stack) -->
+      <!-- 3-Column BTCUSD 5M Workspace (Mobile-Friendly Stack) -->
       <div class="xau-grid">
         <!-- LEFT: 5M Telemetry + 5-Gate VWAP Pullback Checklist -->
         <aside class="xau-panel xau-left-panel">
           <div class="panel-header">
-            <span class="panel-title">5M Pullback Checklist</span>
+            <span class="panel-title">BTC 5M Pullback Checklist</span>
             <span id="c5m-signal-badge" class="xau-signal-pill wait">WAIT • 0/5</span>
           </div>
           <div class="xau-telemetry-row">
@@ -746,8 +728,8 @@
         <div class="xau-center-col">
           <div class="xau-panel xau-chart-panel">
             <div class="panel-header">
-              <span class="panel-title">5-Minute Live Chart (EMA 20/50 + VWAP + Entry/Exit Markers)</span>
-              <span class="panel-badge">SIGNAL ONLY</span>
+              <span class="panel-title">BTCUSD • 5-Minute Live Chart (EMA 20/50 + VWAP + Entry/Exit Markers)</span>
+              <span class="panel-badge">25x INVERSE</span>
             </div>
             <div class="xau-chart-canvas-wrap">
               <canvas id="c5m-candlestick-canvas"></canvas>
@@ -782,7 +764,7 @@
                   </tr>
                 </thead>
                 <tbody id="c5m-bt-trades-body">
-                  <tr><td colspan="7" class="empty-cell">Running 7-day 5m backtest...</td></tr>
+                  <tr><td colspan="7" class="empty-cell">Running 7-day BTCUSD 5m backtest...</td></tr>
                 </tbody>
               </table>
             </div>
@@ -802,23 +784,23 @@
                   </tr>
                 </thead>
                 <tbody id="c5m-signal-log-body">
-                  <tr><td colspan="7" class="empty-cell">Scanning BTC, ETH, SOL, BNB, XRP every 30s — confirmed 5/5 VWAP+EMA pullback signals appear here (Signal-Only, zero auto-trades).</td></tr>
+                  <tr><td colspan="7" class="empty-cell">Monitoring BTCUSD 5m bars every 30s — confirmed 5/5 VWAP+EMA pullback signals appear here (Signal-Only, zero auto-trades).</td></tr>
                 </tbody>
               </table>
             </div>
           </div>
         </div>
 
-        <!-- RIGHT: Copy-Ready Entry / SL / TP & Risk Position Sizer -->
+        <!-- RIGHT: Copy-Ready Entry / SL / TP & Bybit Inverse Perp Sizer -->
         <aside class="xau-panel xau-ticket-panel">
           <div class="panel-header">
-            <span class="panel-title">5M Signal Levels (Manual Copy)</span>
-            <span class="panel-badge">SIGNAL ONLY</span>
+            <span class="panel-title">BTCUSD Inverse Setup (Manual Copy)</span>
+            <span class="panel-badge">25x INVERSE</span>
           </div>
 
           <div class="xau-ticket-body">
             <div id="c5m-verdict-banner" class="xau-verdict-banner wait">
-              Scanning 5M VWAP + EMA Pullbacks...
+              Scanning BTCUSD 5M VWAP + EMA Pullbacks...
             </div>
 
             <div class="xau-levels-card">
@@ -848,17 +830,30 @@
             </div>
 
             <button id="c5m-btn-copy-setup" type="button" class="cmd-btn primary xau-copy-all-btn">
-              📋 Copy Full 5M Signal Setup
+              📋 Copy Full BTCUSD Inverse Setup
             </button>
 
             <div class="xau-preview-box">
-              <div class="xau-preview-row"><span>Suggested Bybit Qty</span><strong id="c5m-sug-qty" class="text-gold">--</strong></div>
+              <div class="xau-preview-row"><span>Inverse Qty (USD)</span><strong id="c5m-sug-qty" class="text-gold">--</strong></div>
+              <div class="xau-preview-row"><span>Required Margin</span><strong id="c5m-sug-margin">--</strong></div>
+              <div class="xau-preview-row"><span>Est. Liq Price (Isolated)</span><strong id="c5m-sug-liq" class="text-green">--</strong></div>
               <div class="xau-preview-row"><span>Reward : Risk</span><strong id="c5m-sug-rr">1 : 2.5</strong></div>
             </div>
 
+            <div class="xau-field xau-two-col">
+              <div>
+                <label for="c5m-input-capital">Capital in BTC ($)</label>
+                <input id="c5m-input-capital" type="number" min="5" max="1000000" step="5" value="50.00" class="modal-input" />
+              </div>
+              <div>
+                <label for="c5m-input-leverage">Leverage (×)</label>
+                <input id="c5m-input-leverage" type="number" min="1" max="100" step="1" value="25" class="modal-input" />
+              </div>
+            </div>
+
             <div class="xau-field">
-              <label for="c5m-input-risk">Max Risk per Trade ($) <small>(e.g. $1.00 for $50 acct)</small></label>
-              <input id="c5m-input-risk" type="number" min="0.1" max="1000" step="0.1" value="1.00" class="modal-input" />
+              <label for="c5m-input-risk">Max Risk per Trade ($) <small>(e.g. $1.00 = 2% of $50)</small></label>
+              <input id="c5m-input-risk" type="number" min="0.1" max="10000" step="0.1" value="1.00" class="modal-input" />
             </div>
 
             <div class="xau-field xau-two-col">
@@ -1162,6 +1157,6 @@
     <div id="toast-container" class="toast-container" aria-live="polite"></div>
   </div>
 
-  <script type="module" src="./js/app.js?v=43"></script>
+  <script type="module" src="./js/app.js?v=44"></script>
 </body>
 </html>

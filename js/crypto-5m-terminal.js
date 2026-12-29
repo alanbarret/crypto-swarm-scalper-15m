@@ -274,45 +274,85 @@ export class Crypto5mTerminal {
     if (sigPane) sigPane.classList.toggle('hidden', this.activeBlotterTab !== 'signals');
   }
 
+  async _fetchKlinesBatch(interval, stepMs, batches) {
+    const nowMs = Date.now();
+    const urls = [];
+    for (let b = 0; b < batches; b++) {
+      const endTime = nowMs - b * 1000 * stepMs;
+      const qs = b === 0
+        ? `symbol=${SYMBOL}&interval=${interval}&limit=1000`
+        : `symbol=${SYMBOL}&interval=${interval}&endTime=${endTime - 1}&limit=1000`;
+      urls.push(`https://data-api.binance.vision/api/v3/klines?${qs}`);
+    }
+    const responses = await Promise.all(urls.map((u) => fetch(u).then((r) => (r.ok ? r.json() : [])).catch(() => [])));
+    return responses.flat();
+  }
+
   async refreshData() {
     try {
-      // Fetch 2,000 BTC 5m bars (~7 days) + 750 15m bars (~7.8 days)
-      const nowMs = Date.now();
-      const splitMs = nowMs - 1000 * FIVE_MIN_MS;
-      const [r5Old, r5New, r15] = await Promise.all([
-        fetch(`https://data-api.binance.vision/api/v3/klines?symbol=${SYMBOL}&interval=5m&endTime=${splitMs - 1}&limit=1000`),
-        fetch(`https://data-api.binance.vision/api/v3/klines?symbol=${SYMBOL}&interval=5m&limit=1000`),
-        fetch(`https://data-api.binance.vision/api/v3/klines?symbol=${SYMBOL}&interval=15m&limit=750`)
-      ]);
+      const FIFTEEN_MIN_MS = 15 * 60 * 1000;
+      const needFullHistory = this.candles.length < 8500 || this.candles15m.length < 3000;
 
-      const raw5Old = r5Old.ok ? await r5Old.json() : [];
-      const raw5New = r5New.ok ? await r5New.json() : [];
-      const byTime = new Map();
-      for (const k of [...(Array.isArray(raw5Old) ? raw5Old : []), ...(Array.isArray(raw5New) ? raw5New : [])]) {
-        byTime.set(Number(k[0]), {
-          time: Number(k[0]),
-          open: Number(k[1]),
-          high: Number(k[2]),
-          low: Number(k[3]),
-          close: Number(k[4]),
-          volume: Number(k[5]),
-          closeTime: Number(k[6])
-        });
-      }
-      const merged5 = [...byTime.values()].sort((a, b) => a.time - b.time);
-      if (merged5.length >= 60) {
-        merged5.forEach((c, idx) => { c.isClosed = idx < merged5.length - 1; });
-        this.candles = merged5;
+      let raw5 = [];
+      let raw15 = [];
+      if (needFullHistory) {
+        // Fetch 9,000 BTC 5m bars (~31.2 days) + 4,000 15m bars (~41.6 days for 15m EMA50 warmup)
+        [raw5, raw15] = await Promise.all([
+          this._fetchKlinesBatch('5m', FIVE_MIN_MS, 9),
+          this._fetchKlinesBatch('15m', FIFTEEN_MIN_MS, 4)
+        ]);
+      } else {
+        // Incremental 30s update: only fetch the latest 200 5m + 100 15m bars and merge
+        const [r5, r15] = await Promise.all([
+          fetch(`https://data-api.binance.vision/api/v3/klines?symbol=${SYMBOL}&interval=5m&limit=200`),
+          fetch(`https://data-api.binance.vision/api/v3/klines?symbol=${SYMBOL}&interval=15m&limit=100`)
+        ]);
+        raw5 = r5.ok ? await r5.json() : [];
+        raw15 = r15.ok ? await r15.json() : [];
       }
 
-      if (r15.ok) {
-        const raw15 = await r15.json();
-        if (Array.isArray(raw15) && raw15.length >= 52) {
-          this.candles15m = raw15.map((k) => ({
+      if (Array.isArray(raw5) && raw5.length) {
+        const byTime5 = new Map();
+        if (!needFullHistory) {
+          for (const c of this.candles) byTime5.set(c.time, c);
+        }
+        for (const k of raw5) {
+          if (!Array.isArray(k) || k.length < 7) continue;
+          byTime5.set(Number(k[0]), {
+            time: Number(k[0]),
+            open: Number(k[1]),
+            high: Number(k[2]),
+            low: Number(k[3]),
+            close: Number(k[4]),
+            volume: Number(k[5]),
+            closeTime: Number(k[6])
+          });
+        }
+        let merged5 = [...byTime5.values()].sort((a, b) => a.time - b.time);
+        if (merged5.length > 9000) merged5 = merged5.slice(-9000);
+        if (merged5.length >= 60) {
+          merged5.forEach((c, idx) => { c.isClosed = idx < merged5.length - 1; });
+          this.candles = merged5;
+        }
+      }
+
+      if (Array.isArray(raw15) && raw15.length) {
+        const byTime15 = new Map();
+        if (!needFullHistory) {
+          for (const c of this.candles15m) byTime15.set(c.time, c);
+        }
+        for (const k of raw15) {
+          if (!Array.isArray(k) || k.length < 7) continue;
+          byTime15.set(Number(k[0]), {
             time: Number(k[0]),
             close: Number(k[4]),
             closeTime: Number(k[6])
-          }));
+          });
+        }
+        let merged15 = [...byTime15.values()].sort((a, b) => a.time - b.time);
+        if (merged15.length > 4000) merged15 = merged15.slice(-4000);
+        if (merged15.length >= 52) {
+          this.candles15m = merged15;
           const closed15 = this.candles15m.slice(0, -1);
           const closes15 = closed15.map((k) => k.close);
           const ema50Arr = INDICATORS.calcEMA(closes15, 50);
@@ -742,7 +782,7 @@ export class Crypto5mTerminal {
     if (!body) return;
 
     if (!trades.length) {
-      body.innerHTML = `<tr><td colspan="7" class="empty-cell">No closed BTCUSD backtest trades in this 7-day window.</td></tr>`;
+      body.innerHTML = `<tr><td colspan="7" class="empty-cell">No closed BTCUSD backtest trades in this 30-day window.</td></tr>`;
       return;
     }
 

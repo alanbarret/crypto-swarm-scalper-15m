@@ -10,7 +10,7 @@
  */
 
 import { INDICATORS } from './market-feed.js?v=24';
-import { CandlestickChart } from './chart-renderer.js?v=13';
+import { CandlestickChart } from './chart-renderer.js?v=14';
 
 const C5M_PAIRS = ['BTCUSDT', 'ETHUSDT', 'SOLUSDT', 'BNBUSDT', 'XRPUSDT'];
 const C5M_PREFS_KEY = 'SWARM_CRYPTO_5M_SIGNAL_PREFS_V1';

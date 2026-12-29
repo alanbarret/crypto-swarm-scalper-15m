@@ -7,7 +7,7 @@
  */
 
 import { INDICATORS } from './market-feed.js?v=24';
-import { CandlestickChart } from './chart-renderer.js?v=12';
+import { CandlestickChart } from './chart-renderer.js?v=14';
 
 const XAU_PREFS_KEY = 'SWARM_XAUUSD_SIGNAL_PREFS_V3';
 const CONTRACT_SIZE = 100; // 1.00 Standard Lot = 100 troy oz
@@ -443,7 +443,7 @@ export class XauusdTerminal {
 
   async _fetchProxy5mCandles() {
     try {
-      const res = await fetch('https://data-api.binance.vision/api/v3/klines?symbol=PAXGUSDT&interval=5m&limit=120');
+      const res = await fetch('https://data-api.binance.vision/api/v3/klines?symbol=PAXGUSDT&interval=5m&limit=500');
       if (res.ok) {
         const raw = await res.json();
         if (Array.isArray(raw) && raw.length >= 30) {

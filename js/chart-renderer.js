@@ -31,11 +31,13 @@ export class CandlestickChart {
     }
 
     this.ctx = this.canvas.getContext('2d', { alpha: false });
+    this.canvas.style.touchAction = 'none';
+    this.canvas.style.cursor = 'grab';
     this.options = {
       onTpSlDrag: options.onTpSlDrag || null,
       onCrosshairMove: options.onCrosshairMove || null,
-      minVisibleBars: options.minVisibleBars || 30,
-      maxVisibleBars: options.maxVisibleBars || 115,
+      minVisibleBars: options.minVisibleBars || 20,
+      maxVisibleBars: options.maxVisibleBars || 300,
       defaultVisibleBars: options.defaultVisibleBars || 68,
       rightAxisWidth: 88,
       bottomAxisHeight: 26,
@@ -705,6 +707,43 @@ export class CandlestickChart {
 
     // 14. Draw Top-Left OHLCV & Indicator HUD Readout
     this._drawTopLeftHUD(ctx);
+
+    // 15. Draw TradingView-style "»" Jump-to-Live button when panned back in history
+    this._drawJumpToLiveButton(ctx);
+  }
+
+  _getJumpBtnRect() {
+    if (!this.layout || this.panOffset < 1.5) return null;
+    const w = 54;
+    const h = 24;
+    const x = Math.max(8, this.layout.chartWidth - w - 10);
+    const y = Math.max(8, this.layout.chartHeight - h - 10);
+    return { x, y, w, h };
+  }
+
+  _isInJumpBtn(x, y) {
+    const r = this._getJumpBtnRect();
+    if (!r) return false;
+    return x >= r.x - 4 && x <= r.x + r.w + 4 && y >= r.y - 4 && y <= r.y + r.h + 4;
+  }
+
+  _drawJumpToLiveButton(ctx) {
+    const r = this._getJumpBtnRect();
+    if (!r) return;
+    ctx.save();
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.92)';
+    ctx.strokeStyle = 'rgba(34, 211, 238, 0.65)';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.roundRect(r.x, r.y, r.w, r.h, 6);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#22d3ee';
+    ctx.font = '700 10px "JetBrains Mono", monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('LIVE »', r.x + r.w / 2, r.y + r.h / 2 + 0.5);
+    ctx.restore();
   }
 
   /**
@@ -1647,6 +1686,12 @@ export class CandlestickChart {
     const x = e.clientX - rect.left;
     const y = e.clientY - rect.top;
 
+    if (this._isInJumpBtn(x, y)) {
+      this.panOffset = 0;
+      this.requestRender();
+      return;
+    }
+
     const hitLine = this._hitTestTpSlLine(x, y);
     if (hitLine) {
       this.mouse.draggingLine = hitLine;
@@ -1670,7 +1715,7 @@ export class CandlestickChart {
     if (this.mouse.draggingLine || this.mouse.isPanning) {
       this.mouse.draggingLine = null;
       this.mouse.isPanning = false;
-      this.canvas.style.cursor = this.mouse.hoverLine ? 'ns-resize' : 'crosshair';
+      this.canvas.style.cursor = this.mouse.hoverLine ? 'ns-resize' : 'grab';
       this.requestRender();
     }
   }
@@ -1713,6 +1758,14 @@ export class CandlestickChart {
     this.mouse.y = y;
     this.mouse.inside = true;
 
+    // TradingView-style "LIVE »" jump-back button tap
+    if (this._isInJumpBtn(x, y)) {
+      e.preventDefault();
+      this.panOffset = 0;
+      this.requestRender();
+      return;
+    }
+
     // 22px touch hit target for TP / SL lines
     const hitLine = this._hitTestTpSlLine(x, y, 22);
     if (hitLine) {
@@ -1724,6 +1777,7 @@ export class CandlestickChart {
     }
 
     if (x <= this.layout.chartWidth && y <= this.layout.chartHeight) {
+      e.preventDefault();
       this.mouse.isPanning = true;
       this.mouse.panStartX = x;
       this.mouse.panStartY = y;
@@ -1798,13 +1852,9 @@ export class CandlestickChart {
     }
 
     if (this.mouse.isPanning) {
+      e.preventDefault();
       const dx = x - this.mouse.panStartX;
-      const dy = y - (this.mouse.panStartY || y);
-      // Only lock touch scroll if horizontal pan exceeds vertical scroll
-      if (Math.abs(dx) > Math.abs(dy)) {
-        e.preventDefault();
-      }
-      const barsDelta = dx / Math.max(2, this.layout.barStep);
+      const barsDelta = dx / Math.max(1.5, this.layout.barStep);
       const maxPan = Math.max(0, this.candles.length - this.visibleBars);
       this.panOffset = Math.max(0, Math.min(maxPan, this.mouse.panStartOffset + barsDelta));
       this.requestRender();
@@ -1825,10 +1875,18 @@ export class CandlestickChart {
   }
 
   /**
-   * Handle mouse wheel zoom (clamp visible candles between 30 and 115 bars)
+   * Handle mouse wheel zoom (vertical) and TradingView-style horizontal trackpad pan
    */
   _handleWheel(e) {
     e.preventDefault();
+    if (Math.abs(e.deltaX) > Math.abs(e.deltaY) && Math.abs(e.deltaX) > 2) {
+      const barsDelta = -e.deltaX / Math.max(4, this.layout.barStep * 1.5);
+      const maxPan = Math.max(0, this.candles.length - this.visibleBars);
+      this.panOffset = Math.max(0, Math.min(maxPan, this.panOffset + barsDelta));
+      this.requestRender();
+      return;
+    }
+
     const zoomStep = Math.max(3, Math.round(this.visibleBars * 0.1));
     const delta = e.deltaY > 0 ? zoomStep : -zoomStep;
 

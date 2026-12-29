@@ -12,13 +12,14 @@ import { CandlestickChart } from './chart-renderer.js?v=12';
 import { AlpacaPaperBroker } from './alpaca-broker.js?v=2';
 import { BybitTestBroker } from './bybit-broker.js?v=3';
 import { XauusdTerminal } from './xauusd-terminal.js?v=9';
+import { Crypto5mTerminal } from './crypto-5m-terminal.js?v=1';
 
 const BROKER_TYPE_KEY = 'SWARM_ACTIVE_BROKER_V1';
 
 class SwarmScalperApp {
   constructor() {
     this.activeSymbol = 'BTCUSDT';
-    this.activeSection = 'crypto'; // 'crypto' | 'xauusd'
+    this.activeSection = 'crypto'; // 'crypto' | 'crypto5m' | 'xauusd'
     this.geometryMode = 'ATR'; // 'ATR' | 'MANUAL'
     this.manualTpPrice = null;
     this.manualSlPrice = null;
@@ -29,6 +30,9 @@ class SwarmScalperApp {
     this.activeBrokerType = this._loadActiveBrokerType();
     this.modalBrokerType = this.activeBrokerType;
     this.xauusdTerminal = new XauusdTerminal({
+      showToast: (msg, type) => this.showToast(msg, type)
+    });
+    this.crypto5mTerminal = new Crypto5mTerminal({
       showToast: (msg, type) => this.showToast(msg, type)
     });
 
@@ -74,8 +78,10 @@ class SwarmScalperApp {
 
   _bindSectionSwitcher() {
     const btnCrypto = document.getElementById('btn-section-crypto');
+    const btnCrypto5m = document.getElementById('btn-section-crypto5m');
     const btnXau = document.getElementById('btn-section-xauusd');
     const cryptoWs = document.getElementById('crypto-workspace');
+    const crypto5mWs = document.getElementById('crypto5m-workspace');
     const xauWs = document.getElementById('xauusd-workspace');
     const mobDock = document.getElementById('mobile-quick-trade-dock');
     const mobNav = document.getElementById('mobile-bottom-nav');
@@ -83,29 +89,39 @@ class SwarmScalperApp {
     const appEl = document.getElementById('app');
     const switchTo = (section) => {
       this.activeSection = section;
+      const isCrypto15 = section === 'crypto';
+      const isCrypto5m = section === 'crypto5m';
       const isXau = section === 'xauusd';
-      if (appEl) appEl.classList.toggle('xau-mode', isXau);
+      if (appEl) appEl.classList.toggle('xau-mode', !isCrypto15);
       if (btnCrypto) {
-        btnCrypto.classList.toggle('active', !isXau);
-        btnCrypto.setAttribute('aria-selected', String(!isXau));
+        btnCrypto.classList.toggle('active', isCrypto15);
+        btnCrypto.setAttribute('aria-selected', String(isCrypto15));
+      }
+      if (btnCrypto5m) {
+        btnCrypto5m.classList.toggle('active', isCrypto5m);
+        btnCrypto5m.setAttribute('aria-selected', String(isCrypto5m));
       }
       if (btnXau) {
         btnXau.classList.toggle('active', isXau);
         btnXau.setAttribute('aria-selected', String(isXau));
       }
-      if (cryptoWs) cryptoWs.classList.toggle('hidden', isXau);
+      if (cryptoWs) cryptoWs.classList.toggle('hidden', !isCrypto15);
+      if (crypto5mWs) crypto5mWs.classList.toggle('hidden', !isCrypto5m);
       if (xauWs) xauWs.classList.toggle('hidden', !isXau);
-      if (mobDock) mobDock.classList.toggle('hidden', isXau);
-      if (mobNav) mobNav.classList.toggle('hidden', isXau);
+      if (mobDock) mobDock.classList.toggle('hidden', !isCrypto15);
+      if (mobNav) mobNav.classList.toggle('hidden', !isCrypto15);
 
       if (isXau) {
         this.xauusdTerminal.onShow();
+      } else if (isCrypto5m) {
+        this.crypto5mTerminal.onShow();
       } else if (this.chart) {
         requestAnimationFrame(() => this.chart.resize());
       }
     };
 
     if (btnCrypto) btnCrypto.addEventListener('click', () => switchTo('crypto'));
+    if (btnCrypto5m) btnCrypto5m.addEventListener('click', () => switchTo('crypto5m'));
     if (btnXau) btnXau.addEventListener('click', () => switchTo('xauusd'));
   }
 

@@ -11,7 +11,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="./css/styles.css?v=32" />
+  <link rel="stylesheet" href="./css/styles.css?v=33" />
 </head>
 <body>
   <div id="app" class="terminal-app">
@@ -31,6 +31,9 @@
         <div class="market-section-switcher" role="tablist" aria-label="Trading Market Section">
           <button id="btn-section-crypto" type="button" class="section-tab active" data-section="crypto" role="tab" aria-selected="true">
             ₿ CRYPTO 15M
+          </button>
+          <button id="btn-section-crypto5m" type="button" class="section-tab cyan" data-section="crypto5m" role="tab" aria-selected="false">
+            ⚡ CRYPTO 5M
           </button>
           <button id="btn-section-xauusd" type="button" class="section-tab gold" data-section="xauusd" role="tab" aria-selected="false">
             🥇 XAUUSD 5M
@@ -657,6 +660,165 @@
     </div>
 
     <!-- ====================================================================
+         3A. CRYPTO 5M VWAP + 20/50 EMA PULLBACK SIGNAL-ONLY SECTION (NO TRADES)
+         ==================================================================== -->
+    <section id="crypto5m-workspace" class="xauusd-workspace hidden" aria-label="Crypto 5M Signal-Only Terminal">
+      <!-- Dedicated Crypto 5M Top Sub-Bar -->
+      <div class="xau-topbar">
+        <div class="xau-topbar-left">
+          <span class="xau-pair-badge">⚡ <span id="c5m-active-pair-label">BTCUSDT</span> <small>5M SIGNALS</small></span>
+          <span id="c5m-price-live" class="xau-live-price">$0.00</span>
+          <span class="xau-meta-chip">15m EMA50: <strong id="c5m-15m-trend">--</strong></span>
+          <span class="xau-meta-chip">5m Close: <strong id="c5m-countdown" class="text-gold">00:00</strong></span>
+          <span class="xau-feed-chip">SIGNAL ONLY • 5M VWAP + 20/50 EMA PULLBACK (NO TRADES)</span>
+        </div>
+        <div class="xau-topbar-right">
+          <button id="c5m-btn-scan" type="button" class="cmd-btn primary">⚡ Scan All 5 Pairs</button>
+        </div>
+      </div>
+
+      <!-- 5-Pair Live Scanner Strip -->
+      <div class="c5m-pair-bar" role="group" aria-label="Select 5M Crypto Pair">
+        <button type="button" class="c5m-pair-btn active" data-c5m-pair="BTCUSDT">
+          <span>BTCUSDT</span><span id="c5m-pill-BTCUSDT" class="c5m-mini-badge">--</span>
+        </button>
+        <button type="button" class="c5m-pair-btn" data-c5m-pair="ETHUSDT">
+          <span>ETHUSDT</span><span id="c5m-pill-ETHUSDT" class="c5m-mini-badge">--</span>
+        </button>
+        <button type="button" class="c5m-pair-btn" data-c5m-pair="SOLUSDT">
+          <span>SOLUSDT</span><span id="c5m-pill-SOLUSDT" class="c5m-mini-badge">--</span>
+        </button>
+        <button type="button" class="c5m-pair-btn" data-c5m-pair="BNBUSDT">
+          <span>BNBUSDT</span><span id="c5m-pill-BNBUSDT" class="c5m-mini-badge">--</span>
+        </button>
+        <button type="button" class="c5m-pair-btn" data-c5m-pair="XRPUSDT">
+          <span>XRPUSDT</span><span id="c5m-pill-XRPUSDT" class="c5m-mini-badge">--</span>
+        </button>
+      </div>
+
+      <!-- 3-Column Crypto 5M Workspace (Mobile-Friendly Stack) -->
+      <div class="xau-grid">
+        <!-- LEFT: 5M Telemetry + 5-Gate VWAP Pullback Checklist -->
+        <aside class="xau-panel xau-left-panel">
+          <div class="panel-header">
+            <span class="panel-title">5M Pullback Checklist</span>
+            <span id="c5m-signal-badge" class="xau-signal-pill wait">WAIT • 0/5</span>
+          </div>
+          <div class="xau-telemetry-row">
+            <div class="xau-mini-stat"><span>5m ATR(14)</span><strong id="c5m-atr-readout">--</strong></div>
+            <div class="xau-mini-stat"><span>5m RSI(14)</span><strong id="c5m-rsi-readout">--</strong></div>
+            <div class="xau-mini-stat"><span>ATR Stop %</span><strong id="c5m-stop-readout">--</strong></div>
+            <div class="xau-mini-stat"><span>Checklist</span><strong id="c5m-gates-summary">--</strong></div>
+          </div>
+          <div id="c5m-gates-list" class="xau-agents-list"></div>
+        </aside>
+
+        <!-- CENTER: Live 5M Chart + Confirmed 5M Signal Log -->
+        <div class="xau-center-col">
+          <div class="xau-panel xau-chart-panel">
+            <div class="panel-header">
+              <span class="panel-title">5-Minute Live Chart (EMA 20/50 + Session VWAP)</span>
+              <span class="panel-badge">SIGNAL ONLY</span>
+            </div>
+            <div class="xau-chart-canvas-wrap">
+              <canvas id="c5m-candlestick-canvas"></canvas>
+            </div>
+          </div>
+
+          <div class="xau-panel xau-blotter-panel">
+            <div class="panel-header">
+              <span class="panel-title">Confirmed 5M Signals (<span id="c5m-signal-count">0</span>)</span>
+              <span class="panel-badge">NO AUTO-TRADES</span>
+            </div>
+            <div class="xau-table-wrap">
+              <table class="xau-table">
+                <thead>
+                  <tr>
+                    <th>Time</th>
+                    <th>Pair</th>
+                    <th>Signal</th>
+                    <th>Entry</th>
+                    <th>Stop-Loss</th>
+                    <th>TP (2.5R)</th>
+                    <th>Qty (USD)</th>
+                  </tr>
+                </thead>
+                <tbody id="c5m-signal-log-body">
+                  <tr><td colspan="7" class="empty-cell">Scanning BTC, ETH, SOL, BNB, XRP every 30s — confirmed 5/5 VWAP+EMA pullback signals appear here (Signal-Only, zero auto-trades).</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <!-- RIGHT: Copy-Ready Entry / SL / TP & Risk Position Sizer -->
+        <aside class="xau-panel xau-ticket-panel">
+          <div class="panel-header">
+            <span class="panel-title">5M Signal Levels (Manual Copy)</span>
+            <span class="panel-badge">SIGNAL ONLY</span>
+          </div>
+
+          <div class="xau-ticket-body">
+            <div id="c5m-verdict-banner" class="xau-verdict-banner wait">
+              Scanning 5M VWAP + EMA Pullbacks...
+            </div>
+
+            <div class="xau-levels-card">
+              <div class="xau-level-row">
+                <div>
+                  <span class="xau-level-label">Entry (Maker Limit)</span>
+                  <strong id="c5m-sug-entry" class="xau-level-val">--</strong>
+                </div>
+                <button type="button" class="xau-copy-btn c5m-copy-btn" data-copy-target="c5m-sug-entry" data-copy-label="Entry">Copy</button>
+              </div>
+              <div class="xau-level-row sl">
+                <div>
+                  <span class="xau-level-label">Stop-Loss (2.5× ATR)</span>
+                  <strong id="c5m-sug-sl" class="xau-level-val text-red">--</strong>
+                  <small id="c5m-sug-sl-pct">--</small>
+                </div>
+                <button type="button" class="xau-copy-btn c5m-copy-btn" data-copy-target="c5m-sug-sl" data-copy-label="SL">Copy</button>
+              </div>
+              <div class="xau-level-row tp">
+                <div>
+                  <span class="xau-level-label">Take-Profit (Full 2.5R Target)</span>
+                  <strong id="c5m-sug-tp" class="xau-level-val text-green">--</strong>
+                  <small id="c5m-sug-tp-pct">--</small>
+                </div>
+                <button type="button" class="xau-copy-btn c5m-copy-btn" data-copy-target="c5m-sug-tp" data-copy-label="TP">Copy</button>
+              </div>
+            </div>
+
+            <button id="c5m-btn-copy-setup" type="button" class="cmd-btn primary xau-copy-all-btn">
+              📋 Copy Full 5M Signal Setup
+            </button>
+
+            <div class="xau-preview-box">
+              <div class="xau-preview-row"><span>Suggested Bybit Qty</span><strong id="c5m-sug-qty" class="text-gold">--</strong></div>
+              <div class="xau-preview-row"><span>Reward : Risk</span><strong id="c5m-sug-rr">1 : 2.5</strong></div>
+            </div>
+
+            <div class="xau-field">
+              <label for="c5m-input-risk">Max Risk per Trade ($) <small>(e.g. $1.00 for $50 acct)</small></label>
+              <input id="c5m-input-risk" type="number" min="0.1" max="1000" step="0.1" value="1.00" class="modal-input" />
+            </div>
+
+            <div class="xau-field xau-two-col">
+              <div>
+                <label for="c5m-input-sl-atr">SL (ATR×)</label>
+                <input id="c5m-input-sl-atr" type="number" min="0.8" max="6" step="0.1" value="2.5" class="modal-input" />
+              </div>
+              <div>
+                <label for="c5m-input-tp-rr">TP (R:R)</label>
+                <input id="c5m-input-tp-rr" type="number" min="1.0" max="6" step="0.1" value="2.5" class="modal-input" />
+              </div>
+            </div>
+          </div>
+        </aside>
+      </div>
+    </section>
+
+    <!-- ====================================================================
          3B. XAUUSD 5M SIGNAL & TRADE SUGGESTION SECTION (NO SIM / NO BROKER)
          ==================================================================== -->
     <section id="xauusd-workspace" class="xauusd-workspace hidden" aria-label="XAUUSD 5M Gold Trade Suggestions">
@@ -942,6 +1104,6 @@
     <div id="toast-container" class="toast-container" aria-live="polite"></div>
   </div>
 
-  <script type="module" src="./js/app.js?v=40"></script>
+  <script type="module" src="./js/app.js?v=41"></script>
 </body>
 </html>

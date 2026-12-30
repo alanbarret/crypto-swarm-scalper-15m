@@ -492,7 +492,26 @@ export class Crypto5mTerminal {
       };
     }
 
+    let openTrade = null;
     if (pos) {
+      const liveClose = candles[candles.length - 1]?.close || pos.entryPrice;
+      const ret = pos.side === 'LONG'
+        ? (liveClose - pos.entryPrice) / pos.entryPrice
+        : (pos.entryPrice - liveClose) / pos.entryPrice;
+      const marginUsdt = pos.qtyUsd / this.leverage;
+      const pnlUsdt = pos.qtyUsd * ret;
+      const roePct = marginUsdt > 0 ? (pnlUsdt / marginUsdt) * 100 : 0;
+      openTrade = {
+        side: pos.side,
+        entryPrice: pos.entryPrice,
+        tpPrice: pos.tp,
+        slPrice: pos.sl,
+        sizeUsdt: pos.qtyUsd,
+        marginUsdt,
+        leverage: this.leverage,
+        pnlUsdt,
+        roePct
+      };
       markers.push({
         entryIdx: pos.entryIdx,
         entryTime: pos.entryTime,
@@ -502,7 +521,7 @@ export class Crypto5mTerminal {
         side: pos.side,
         outcome: 'OPEN',
         qtyUsd: pos.qtyUsd,
-        pnlUsd: 0
+        pnlUsd: pnlUsdt
       });
     }
 
@@ -532,7 +551,8 @@ export class Crypto5mTerminal {
       daysCovered,
       barsCount: candles.length,
       trades: [...trades].reverse(),
-      markers
+      markers,
+      openTrade
     };
   }
 
@@ -846,16 +866,20 @@ export class Crypto5mTerminal {
     const ev = this.evalState;
     if (!this.chart || !this.candles.length || !ev) return;
 
-    const proposedSetup = (ev.action === 'LONG' || ev.action === 'SHORT')
+    const activePosition = this.backtest?.openTrade || null;
+    const isConfirmed = ev.action === 'LONG' || ev.action === 'SHORT';
+    const proposedSetup = !activePosition && ev.entry > 0
       ? {
-          side: ev.action,
+          side: ev.dirSide,
           entryPrice: ev.entry,
           tpPrice: ev.tp,
           slPrice: ev.sl,
           sizeUsdt: ev.qtyUsd,
           marginUsdt: ev.marginUsd,
           leverage: this.leverage,
-          label: `BTC 5M ${ev.action} ($${ev.qtyUsd} @ ${this.leverage}x)`
+          label: isConfirmed
+            ? `BTC 5M ${ev.action} ($${ev.qtyUsd} @ ${this.leverage}x)`
+            : `PREDICTION ${ev.dirSide} ($${ev.qtyUsd} @ ${this.leverage}x)`
         }
       : null;
 
@@ -875,7 +899,7 @@ export class Crypto5mTerminal {
         symbol: `${DISPLAY_SYMBOL} INVERSE 5M`,
         pricePrecision: 1,
         proposedSetup,
-        activePosition: null,
+        activePosition,
         tradeMarkers: this.backtest?.markers || []
       }
     );

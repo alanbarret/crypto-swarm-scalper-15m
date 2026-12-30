@@ -11,8 +11,8 @@ import { SwarmEngine, PaperExecutionEngine } from './swarm-engine.js?v=29';
 import { CandlestickChart } from './chart-renderer.js?v=14';
 import { AlpacaPaperBroker } from './alpaca-broker.js?v=2';
 import { BybitTestBroker } from './bybit-broker.js?v=3';
-import { XauusdTerminal } from './xauusd-terminal.js?v=10';
-import { Crypto5mTerminal } from './crypto-5m-terminal.js?v=5';
+import { XauusdTerminal } from './xauusd-terminal.js?v=11';
+import { Crypto5mTerminal } from './crypto-5m-terminal.js?v=6';
 
 const BROKER_TYPE_KEY = 'SWARM_ACTIVE_BROKER_V1';
 
@@ -1336,7 +1336,20 @@ class SwarmScalperApp {
       p => p.symbol === this.activeSymbol
     ) || null;
 
-    // Only draw trade Entry / TP / SL overlays on the Crypto chart when there is an actual open position
+    // Show the prediction trade when flat; otherwise show only the active open position
+    const plan = this.currentProposedPlan;
+    const proposedSetup = !activePos && plan
+      ? {
+          side: plan.side,
+          entryPrice: plan.entryPrice,
+          tpPrice: plan.tpPrice,
+          slPrice: plan.slPrice,
+          sizeUsdt: plan.notionalUsdt,
+          marginUsdt: plan.marginUsdt,
+          leverage: plan.leverage
+        }
+      : null;
+
     this.chart.setData(
       candles,
       {
@@ -1351,7 +1364,7 @@ class SwarmScalperApp {
       {
         symbol: this.activeSymbol,
         pricePrecision: decimals,
-        proposedSetup: null,
+        proposedSetup,
         activePosition: activePos
           ? {
               side: activePos.side,

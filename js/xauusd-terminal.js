@@ -957,16 +957,18 @@ export class XauusdTerminal {
         }
       : null;
 
-    const proposedSetup = !activePosition && (s.action === 'BUY' || s.action === 'SELL')
+    const proposedSetup = !activePosition && s && s.entry > 0
       ? {
-          side: s.action === 'SELL' ? 'SHORT' : 'LONG',
+          side: s.dirSide === 'SELL' ? 'SHORT' : 'LONG',
           entryPrice: s.entry,
           tpPrice: s.tp2,
           slPrice: s.sl,
           sizeUsdt: s.suggestedLots * CONTRACT_SIZE * s.entry,
           marginUsdt: (s.suggestedLots * CONTRACT_SIZE * s.entry) / 100,
           leverage: 100,
-          label: `EA SIGNAL ${s.action} (${s.suggestedLots.toFixed(2)}L)`
+          label: (s.action === 'BUY' || s.action === 'SELL')
+            ? `EA SIGNAL ${s.action} (${s.suggestedLots.toFixed(2)}L)`
+            : `PREDICTION ${s.dirSide} (${s.suggestedLots.toFixed(2)}L)`
         }
       : null;
 

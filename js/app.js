@@ -12,7 +12,7 @@ import { CandlestickChart } from './chart-renderer.js?v=14';
 import { AlpacaPaperBroker } from './alpaca-broker.js?v=2';
 import { BybitTestBroker } from './bybit-broker.js?v=3';
 import { XauusdTerminal } from './xauusd-terminal.js?v=11';
-import { Crypto5mTerminal } from './crypto-5m-terminal.js?v=6';
+import { Crypto5mTerminal } from './crypto-5m-terminal.js?v=7';
 
 const BROKER_TYPE_KEY = 'SWARM_ACTIVE_BROKER_V1';
 

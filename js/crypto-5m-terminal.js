@@ -18,6 +18,48 @@ const C5M_PREFS_KEY = 'SWARM_BTC_5M_INVERSE_PREFS_V2';
 const FIVE_MIN_MS = 5 * 60 * 1000;
 const BT_FEE_RT = 0.00075; // Bybit Inverse Maker entry (0.02%) + Taker SL/TP (0.055%)
 const INVERSE_MMR = 0.005; // 0.5% maintenance margin rate for Bybit BTCUSD Inverse Perp
+const MIN_15M_ADX = 25;    // 15m ADX(14) >= 25 trend-strength filter (blocks sideways chop)
+
+function calcADX(candles, period = 14) {
+  const out = new Array(candles.length).fill(0);
+  if (candles.length < period * 2) return out;
+  let smTR = 0;
+  let smPlus = 0;
+  let smMinus = 0;
+  const dx = [];
+  for (let i = 1; i < candles.length; i++) {
+    const up = candles[i].high - candles[i - 1].high;
+    const dn = candles[i - 1].low - candles[i].low;
+    const plusDM = (up > dn && up > 0) ? up : 0;
+    const minusDM = (dn > up && dn > 0) ? dn : 0;
+    const tr = Math.max(
+      candles[i].high - candles[i].low,
+      Math.abs(candles[i].high - candles[i - 1].close),
+      Math.abs(candles[i].low - candles[i - 1].close)
+    );
+    if (i <= period) {
+      smTR += tr;
+      smPlus += plusDM;
+      smMinus += minusDM;
+    } else {
+      smTR = smTR - smTR / period + tr;
+      smPlus = smPlus - smPlus / period + plusDM;
+      smMinus = smMinus - smMinus / period + minusDM;
+    }
+    if (i >= period) {
+      const pDI = smTR > 0 ? (100 * smPlus) / smTR : 0;
+      const mDI = smTR > 0 ? (100 * smMinus) / smTR : 0;
+      const d = (pDI + mDI) > 0 ? (100 * Math.abs(pDI - mDI)) / (pDI + mDI) : 0;
+      dx.push(d);
+      if (dx.length === period) {
+        out[i] = dx.reduce((a, b) => a + b, 0) / period;
+      } else if (dx.length > period) {
+        out[i] = (out[i - 1] * (period - 1) + d) / period;
+      }
+    }
+  }
+  return out;
+}
 
 function fmtPrice(val) {
   const n = Number(val);
@@ -231,7 +273,7 @@ export class Crypto5mTerminal {
         await this.refreshData();
         const ev = this.evalState;
         if (ev) {
-          this.showToast(`BTCUSD 5M Inverse Scan • ${ev.action} (${ev.gatesPassed}/5 gates) @ $${fmtPrice(ev.entry)}`, 'info');
+          this.showToast(`BTCUSD 5M Inverse Scan • ${ev.action} (${ev.gatesPassed}/6 gates) @ $${fmtPrice(ev.entry)}`, 'info');
         }
       });
     }
@@ -252,7 +294,7 @@ export class Crypto5mTerminal {
         const ev = this.evalState;
         if (!ev) return;
         const summary = [
-          `${DISPLAY_SYMBOL} Inverse Perp (${this.leverage}x | $${this.capitalUsd.toFixed(0)} Cap) | ${ev.action} (${ev.gatesPassed}/5)`,
+          `${DISPLAY_SYMBOL} Inverse Perp (${this.leverage}x | $${this.capitalUsd.toFixed(0)} Cap) | ${ev.action} (${ev.gatesPassed}/6)`,
           `Entry (Maker): $${fmtPrice(ev.entry)}`,
           `SL: $${fmtPrice(ev.sl)} (-${(ev.stopPct * 100).toFixed(2)}%)`,
           `TP (${this.tpRR}R): $${fmtPrice(ev.tp)} (+${(ev.stopPct * this.tpRR * 100).toFixed(2)}%)`,
@@ -345,6 +387,8 @@ export class Crypto5mTerminal {
           if (!Array.isArray(k) || k.length < 7) continue;
           byTime15.set(Number(k[0]), {
             time: Number(k[0]),
+            high: Number(k[2]),
+            low: Number(k[3]),
             close: Number(k[4]),
             closeTime: Number(k[6])
           });
@@ -356,12 +400,15 @@ export class Crypto5mTerminal {
           const closed15 = this.candles15m.slice(0, -1);
           const closes15 = closed15.map((k) => k.close);
           const ema50Arr = INDICATORS.calcEMA(closes15, 50);
+          const adx15Arr = calcADX(closed15, 14);
           const lastClose = closes15[closes15.length - 1];
           const lastEma50 = ema50Arr[ema50Arr.length - 1];
+          const lastAdx15 = adx15Arr[adx15Arr.length - 1] || 0;
           this.trend15m = {
             trend: lastClose > lastEma50 ? 'BULLISH' : lastClose < lastEma50 ? 'BEARISH' : 'NEUTRAL',
             close: lastClose,
-            ema50: lastEma50
+            ema50: lastEma50,
+            adx: lastAdx15
           };
         }
       }
@@ -376,6 +423,7 @@ export class Crypto5mTerminal {
   _runBacktest(candles, ema20Arr, ema50Arr, vwapArr, atrArr) {
     const c15 = this.candles15m || [];
     const e50_15 = c15.length >= 52 ? INDICATORS.calcEMA(c15.map((x) => x.close), 50) : [];
+    const adx15 = c15.length >= 52 ? calcADX(c15, 14) : [];
 
     const startEq = this.capitalUsd;
     let eq = startEq;
@@ -452,6 +500,7 @@ export class Crypto5mTerminal {
 
       const i15 = getLatestClosed15mIdx(c15, b.closeTime || (b.time + FIVE_MIN_MS));
       if (i15 < 52) continue;
+      if ((adx15[i15] || 0) < MIN_15M_ADX) continue;
       const htfBull = c15[i15].close > e50_15[i15];
       const htfBear = c15[i15].close < e50_15[i15];
 
@@ -581,7 +630,9 @@ export class Crypto5mTerminal {
     const atr = atrArr[i] || livePrice * 0.0025;
     const rsi = rsiArr[i] || 50;
 
-    const t15 = this.trend15m || { trend: 'NEUTRAL', close: livePrice, ema50: livePrice };
+    const t15 = this.trend15m || { trend: 'NEUTRAL', close: livePrice, ema50: livePrice, adx: 0 };
+    const adx15Val = Number(t15.adx) || 0;
+    const adxOk = adx15Val >= MIN_15M_ADX;
     const htfBull = t15.trend === 'BULLISH';
     const htfBear = t15.trend === 'BEARISH';
 
@@ -596,8 +647,8 @@ export class Crypto5mTerminal {
     const stopPct = b.close > 0 ? riskDist / b.close : 0;
     const stopBoundsOk = stopPct >= 0.005 && stopPct <= 0.025;
 
-    const isLong = bullTrend && bullPullback && bullTrigger && stopBoundsOk;
-    const isShort = bearTrend && bearPullback && bearTrigger && stopBoundsOk;
+    const isLong = adxOk && bullTrend && bullPullback && bullTrigger && stopBoundsOk;
+    const isShort = adxOk && bearTrend && bearPullback && bearTrigger && stopBoundsOk;
     const action = isLong ? 'LONG' : isShort ? 'SHORT' : 'WAIT';
 
     const dirSide = action !== 'WAIT' ? action : (htfBear ? 'SHORT' : 'LONG');
@@ -618,12 +669,13 @@ export class Crypto5mTerminal {
     const liqSafe = dirSide === 'LONG' ? sl > liqPrice : sl < liqPrice;
 
     const g1Pass = dirSide === 'LONG' ? htfBull : htfBear;
-    const g2Pass = dirSide === 'LONG'
+    const g2Pass = adxOk;
+    const g3Pass = dirSide === 'LONG'
       ? (b.close > vwap && ema20 > ema50 && ema20 > ema20Prev)
       : (b.close < vwap && ema20 < ema50 && ema20 < ema20Prev);
-    const g3Pass = dirSide === 'LONG' ? bullPullback : bearPullback;
-    const g4Pass = dirSide === 'LONG' ? bullTrigger : bearTrigger;
-    const g5Pass = stopBoundsOk;
+    const g4Pass = dirSide === 'LONG' ? bullPullback : bearPullback;
+    const g5Pass = dirSide === 'LONG' ? bullTrigger : bearTrigger;
+    const g6Pass = stopBoundsOk;
 
     const gates = [
       {
@@ -635,34 +687,43 @@ export class Crypto5mTerminal {
       },
       {
         id: 'GATE 2',
-        name: '5m VWAP + 20/50 EMA Trend',
+        name: `15m ADX(14) >= ${MIN_15M_ADX}`,
         vote: g2Pass ? dirSide : 'WAIT',
         pass: g2Pass,
-        reason: `Close $${fmtPrice(b.close)} vs VWAP $${fmtPrice(vwap)} • EMA20 ${ema20 > ema50 ? '>' : '<'} EMA50`
+        reason: g2Pass
+          ? `Trending regime: 15m ADX = ${adx15Val.toFixed(1)} (>= ${MIN_15M_ADX})`
+          : `Chop filter active: 15m ADX = ${adx15Val.toFixed(1)} (< ${MIN_15M_ADX})`
       },
       {
         id: 'GATE 3',
-        name: '5m Pullback Touch (EMA20/VWAP)',
+        name: '5m VWAP + 20/50 EMA Trend',
         vote: g3Pass ? dirSide : 'WAIT',
         pass: g3Pass,
+        reason: `Close $${fmtPrice(b.close)} vs VWAP $${fmtPrice(vwap)} • EMA20 ${ema20 > ema50 ? '>' : '<'} EMA50`
+      },
+      {
+        id: 'GATE 4',
+        name: '5m Pullback Touch (EMA20/VWAP)',
+        vote: g4Pass ? dirSide : 'WAIT',
+        pass: g4Pass,
         reason: dirSide === 'LONG'
           ? `Low $${fmtPrice(b.low)} touched EMA20/VWAP & held above EMA50`
           : `High $${fmtPrice(b.high)} touched EMA20/VWAP & held below EMA50`
       },
       {
-        id: 'GATE 4',
+        id: 'GATE 5',
         name: '5m Breakout Trigger Candle',
-        vote: g4Pass ? dirSide : 'WAIT',
-        pass: g4Pass,
+        vote: g5Pass ? dirSide : 'WAIT',
+        pass: g5Pass,
         reason: dirSide === 'LONG'
           ? `Close $${fmtPrice(b.close)} (${b.close > b.open ? 'Green' : 'Red'}) vs Prev High $${fmtPrice(prev.high)}`
           : `Close $${fmtPrice(b.close)} (${b.close < b.open ? 'Red' : 'Green'}) vs Prev Low $${fmtPrice(prev.low)}`
       },
       {
-        id: 'GATE 5',
+        id: 'GATE 6',
         name: 'ATR Stop Bounds (0.50%–2.50%)',
-        vote: g5Pass ? dirSide : 'WAIT',
-        pass: g5Pass,
+        vote: g6Pass ? dirSide : 'WAIT',
+        pass: g6Pass,
         reason: `${this.slAtrMult}x ATR Stop = ${(stopPct * 100).toFixed(2)}% (ATR $${fmtPrice(atr)}) • Liq ${liqSafe ? 'SAFE' : 'WARN'}`
       }
     ];
@@ -693,6 +754,7 @@ export class Crypto5mTerminal {
       atr,
       atrPct: b.close > 0 ? (atr / b.close) * 100 : 0,
       rsi,
+      adx15: adx15Val,
       t15: t15.trend,
       series: { ema20: ema20Arr, ema50: ema50Arr, vwap: vwapArr, rsi: rsiArr }
     };
@@ -753,7 +815,11 @@ export class Crypto5mTerminal {
     );
     set('c5m-cap-chip', `$${this.capitalUsd.toFixed(0)} (${ev.capitalBtc.toFixed(5)} BTC) • ${this.leverage}x Inverse`);
     set('c5m-atr-readout', `${ev.atrPct.toFixed(2)}% ($${fmtPrice(ev.atr)})`);
-    set('c5m-rsi-readout', ev.rsi.toFixed(1));
+    set(
+      'c5m-rsi-readout',
+      ev.adx15.toFixed(1),
+      ev.adx15 >= MIN_15M_ADX ? 'text-green' : 'text-gold'
+    );
     set(
       'c5m-stop-readout',
       `${(ev.stopPct * 100).toFixed(2)}%`,
@@ -834,13 +900,13 @@ export class Crypto5mTerminal {
     if (!ev) return;
 
     if (badge) {
-      badge.textContent = `${ev.action} • ${ev.gatesPassed}/5 GATES`;
+      badge.textContent = `${ev.action} • ${ev.gatesPassed}/6 GATES`;
       badge.className = `xau-signal-pill ${ev.action === 'LONG' ? 'buy' : ev.action === 'SHORT' ? 'sell' : 'wait'}`;
     }
     if (alignEl) {
-      alignEl.textContent = `${ev.gatesPassed}/5 Passed`;
+      alignEl.textContent = `${ev.gatesPassed}/6 Passed`;
       alignEl.classList.remove('text-green', 'text-red', 'text-gold');
-      alignEl.classList.add(ev.gatesPassed === 5 ? 'text-green' : 'text-gold');
+      alignEl.classList.add(ev.gatesPassed === 6 ? 'text-green' : 'text-gold');
     }
     if (!listEl) return;
 
@@ -923,8 +989,8 @@ export class Crypto5mTerminal {
       const cls = ev.action === 'LONG' ? 'buy' : ev.action === 'SHORT' ? 'sell' : 'wait';
       banner.className = `xau-verdict-banner ${cls}`;
       banner.textContent = ev.action === 'WAIT'
-        ? `WAIT (${ev.gatesPassed}/5 Gates) • Blocked: ${ev.firstBlocker || 'Scanning'}`
-        : `BTCUSD 5M ${ev.action} • 5/5 Gates Passed (${this.leverage}x Inverse)`;
+        ? `WAIT (${ev.gatesPassed}/6 Gates) • Blocked: ${ev.firstBlocker || 'Scanning'}`
+        : `BTCUSD 5M ${ev.action} • 6/6 Gates Passed (${this.leverage}x Inverse)`;
     }
 
     set('c5m-sug-entry', `$${fmtPrice(ev.entry)}`);
@@ -949,7 +1015,7 @@ export class Crypto5mTerminal {
     if (!body) return;
 
     if (!this.signalLog.length) {
-      body.innerHTML = `<tr><td colspan="7" class="empty-cell">Monitoring BTCUSD 5m bars every 30s — confirmed 5/5 VWAP+EMA pullback signals appear here (Signal-Only, zero auto-trades).</td></tr>`;
+      body.innerHTML = `<tr><td colspan="7" class="empty-cell">Monitoring BTCUSD 5m bars every 30s — confirmed 6/6 VWAP+EMA+ADX signals appear here (Signal-Only, zero auto-trades).</td></tr>`;
       return;
     }
 
